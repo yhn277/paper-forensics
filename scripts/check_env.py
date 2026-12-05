@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -262,30 +263,127 @@ def load_yaml_min(path: Path) -> dict:
     return data
 
 
+# ------------------------------------------- 路径解析（env / 搜索 / 本地覆盖）
+def _expand(s: str) -> str:
+    s = os.path.expanduser(os.path.expandvars(str(s)))
+    return s.replace("<skill_root>", str(SKILL_ROOT))
+
+
+def load_paths_min(path: Path) -> dict:
+    """读 paths.yaml / paths.local.yaml。优先 PyYAML，没装则用最小解析器。
+
+    支持 v0.2 结构：search_roots / layout / assets(root+rel) / roots(覆盖文件)。
+    也兼容 v0.1 的 roots + assets(path)。
+    """
+    try:
+        import yaml  # type: ignore
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        pass
+    data: dict = {"search_roots": [], "layout": {}, "roots": {}, "assets": []}
+    section, cur = None, None
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if not line.startswith(" "):
+            m = re.match(r"(skills_root_env|local_override|version):\s*(.+)$", line)
+            if m:
+                data[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+            head = line.strip()
+            section = {"search_roots:": "search_roots", "layout:": "layout",
+                       "assets:": "assets", "roots:": "roots"}.get(head)
+            continue
+        if section == "search_roots":
+            m = re.match(r"\s*-\s*(.+)$", line)
+            if m:
+                data["search_roots"].append(m.group(1).strip().strip('"').strip("'"))
+        elif section in ("layout", "roots"):
+            m = re.match(r"\s+([A-Za-z0-9_]+):\s*(.+)$", line)
+            if m:
+                data[section][m.group(1)] = m.group(2).strip().strip('"').strip("'")
+        elif section == "assets":
+            m = re.match(r"\s*-\s*id:\s*(\S+)", line)
+            if m:
+                if cur:
+                    data["assets"].append(cur)
+                cur = {"id": m.group(1)}
+                continue
+            m = re.match(r"\s+(root|rel|kind|path|logical):\s*(.+)$", line)
+            if m and cur is not None:
+                cur[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+    if cur:
+        data["assets"].append(cur)
+    return data
+
+
+def resolve_paths() -> dict:
+    """把 layout 解析成真目录。返回 roots / assets / skills_root / searched。"""
+    y = load_paths_min(PATHS_YAML) if PATHS_YAML.exists() else {}
+    layout = y.get("layout") or {}
+    roots: dict[str, Path] = {}
+
+    ov_name = y.get("local_override") or "paths.local.yaml"
+    ov = SKILL_ROOT / "references" / ov_name
+    override_used = False
+    if ov.exists():
+        o = load_paths_min(ov)
+        for k, v in (o.get("roots") or {}).items():
+            p = Path(_expand(v))
+            if p.is_dir():
+                roots[k] = p
+                override_used = True
+
+    search: list[str] = []
+    env_name = y.get("skills_root_env")
+    if env_name and os.environ.get(env_name):
+        search.append(os.environ[env_name])
+    for s in (y.get("search_roots") or []):
+        e = _expand(s)
+        if e and e not in search:
+            search.append(e)
+
+    skills_root = None
+    for base in search:
+        b = Path(base)
+        if not b.is_dir():
+            continue
+        if skills_root is None and any((b / rel).is_dir() for rel in layout.values()):
+            skills_root = b
+        for k, rel in layout.items():
+            if k not in roots and (b / rel).is_dir():
+                roots[k] = b / rel
+
+    assets = []
+    for a in (y.get("assets") or []):
+        rid, root, rel = a.get("id", "?"), a.get("root"), a.get("rel")
+        if root and rel and root in roots:
+            p = roots[root] / rel
+        elif a.get("path"):
+            p = Path(_expand(a["path"]))
+        else:
+            p = None
+        assets.append({"id": rid, "path": p, "exists": bool(p and p.is_file()), "meta": a})
+
+    return {"roots": roots, "assets": assets, "skills_root": skills_root,
+            "searched": search, "layout": layout, "override": override_used}
+
+
 def check_l4() -> None:
-    roots = None
-    assets: list[dict] = []
-    if PATHS_YAML.exists():
-        y = load_yaml_min(PATHS_YAML)
-        roots = y.get("roots") or {}
-        assets = y.get("assets") or []
+    res = resolve_paths()
+    roots = res["roots"]
 
     for name, key in SKILL_ROOTS:
-        p = (roots or {}).get(key)
-        if not p:
-            reason = ("paths.yaml 记 roots.SA: null（本机不存在）"
-                      if key in (roots or {}) else "paths.yaml 未登记该 root")
-            rec("L4", f"skill 根目录 {name}", "存在", reason, MISSING, False,
-                f"提供 {name} 的实际路径后写入 references/paths.yaml；拿不到就把对应 slot 改 manual_checklist",
-                blocks_slots=[f"{name} 相关全部 slot"])
-            continue
-        if Path(p).is_dir():
-            rec("L4", f"skill 根目录 {name}", "存在", Path(p).as_posix(), OK, False, "", blocks_slots=[])
+        p = roots.get(key)
+        if p:
+            rec("L4", f"skill 根目录 {name}", "存在", p.as_posix(), OK, False, "", blocks_slots=[])
         else:
-            rec("L4", f"skill 根目录 {name}", "存在", f"不存在：{p}", MISSING, False,
-                f"核对 {p}", blocks_slots=[f"{name} 相关全部 slot"])
+            rec("L4", f"skill 根目录 {name}", "存在",
+                f"未找到（已搜索 {len(res['searched'])} 个根目录）", MISSING, False,
+                "python scripts/fetch_deps.py --yes   # 自动 clone 五个依赖；或设 PF_SKILLS_ROOT",
+                blocks_slots=[f"{name} 相关全部 slot"])
 
-    ia_root = (roots or {}).get("IA")
+    ia_root = roots.get("IA")
     if ia_root:
         for s in IA_SCRIPTS:
             p = Path(ia_root) / "forensics_tools" / s
@@ -295,7 +393,15 @@ def check_l4() -> None:
                 rec("L4", f"脚本 {s}", "存在且非空", "缺失/空文件", MISSING, False,
                     f"核对 {p.as_posix()}", blocks_slots=["对应 image/num slot"])
 
-    # 期望值统计：让报告能写"7/7 脚本在位，4/5 skill 根在位"
+    if res["skills_root"]:
+        how = "paths.local.yaml" if res["override"] else "env/搜索路径"
+        rec("L4", "skills 根目录", "可解析", f"{res['skills_root'].as_posix()}（{how}）", OK, False, "",
+            blocks_slots=[])
+    else:
+        rec("L4", "skills 根目录", "可解析", "未找到任何含 layout 的目录", MISSING, False,
+            "python scripts/fetch_deps.py --yes", blocks_slots=["全部依赖"])
+
+    # 期望值统计：让报告能写"7/7 脚本在位，5/5 skill 根在位"
     script_ok = sum(1 for r in RECORDS if r["layer"] == "L4" and r["name"].startswith("脚本") and r["status"] == OK)
     root_ok = sum(1 for r in RECORDS if r["layer"] == "L4" and r["name"].startswith("skill 根目录") and r["status"] == OK)
     rec("L4", "资产总览", "5 root / 7 script",
@@ -326,36 +432,25 @@ def check_l6() -> None:
         rec("L6", "paths.yaml", "存在", "文件不存在", MISSING, True,
             "先落 references/paths.yaml", blocks_slots=["全部路由"])
         return
-    y = load_yaml_min(PATHS_YAML)
-    assets = y.get("assets") or []
+    res = resolve_paths()
+    assets = res["assets"]
     if not assets:
         rec("L6", "paths.yaml 解析", ">= 1 条", "0 条（解析失败？）", MISSING, True,
             "检查缩进或改用 PyYAML", blocks_slots=["全部路由"])
         return
 
-    bad, declared_missing = [], []
-    for a in assets:
-        aid, p = a.get("id", "?"), a.get("path")
-        if not p:
-            declared_missing.append(aid)
-            continue
-        if not Path(p).is_file():
-            bad.append((aid, p))
+    ok = [a for a in assets if a["exists"]]
+    missing = [a for a in assets if not a["exists"]]
+    rec("L6", "路径总览", "全部 stat 成功", f"{len(ok)}/{len(assets)} 条在位",
+        OK if not missing else DEGRADED, len(ok) == 0,
+        "python scripts/fetch_deps.py --yes" if missing else "",
+        blocks_slots=["全部路由"] if len(ok) == 0 else [])
 
-    if bad:
-        for aid, p in bad:
-            rec("L6", f"路径 {aid}", "文件存在", f"stat 失败：{p}", MISSING, True,
-                "改 paths.yaml 或恢复资产", blocks_slots=[aid])
-    else:
-        rec("L6", "路径总览", "全部 stat 成功",
-            f"{len(assets) - len(declared_missing)}/{len(assets)} 条在位", OK, False, "",
-            blocks_slots=[])
-
-    if declared_missing:
-        rec("L6", "已登记缺失", "0（或已人工确认）",
-            f"{len(declared_missing)} 条：{', '.join(declared_missing)}",
-            MISSING, False, "补齐资产或把对应 slot 改成 manual_checklist",
-            blocks_slots=declared_missing)
+    # 只报"根已找到但文件缺"的；根缺失已在 L4 汇总，不重复刷屏
+    for a in missing:
+        if a["path"] is not None:
+            rec("L6", f"路径 {a['id']}", "文件存在", f"stat 失败：{a['path'].as_posix()}",
+                MISSING, False, "检查依赖版本或 paths.yaml 的 rel 路径", blocks_slots=[a["id"]])
 
 
 # ----------------------------------------------------------------- 输出层
@@ -406,6 +501,9 @@ def print_table() -> None:
         print("本次阻断（须先修）：" + "；".join(sorted(set(hard))))
     if soft:
         print("本次降级（不阻断整体）：" + "；".join(sorted(set(soft))))
+    l4 = next((r for r in RECORDS if r["layer"] == "L4" and r["name"] == "资产总览"), None)
+    if l4 and l4["status"] != OK:
+        print("提示：依赖未齐 → python scripts/fetch_deps.py --yes   （先 dry-run 看一眼再加 --yes）")
     print()
     if any(r["blocking"] and r["status"] in (MISSING, DEGRADED) for r in RECORDS):
         print("判定：FAIL —— 存在阻塞项，不许进入取证流程。")
