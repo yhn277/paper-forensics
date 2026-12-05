@@ -31,22 +31,53 @@ PubPeer 式的发表后质疑，难点不在"看出可疑"，而在**让质疑�
 
 ## 安装
 
+本 skill **只是调度器**，取证脚本在另外五个 skill 里。三步装完：
+
 ```bash
-# 方式一：直接放进 WorkBuddy 用户 skill 目录
+# 1) 装本 skill
 git clone https://github.com/yhn277/paper-forensics.git ~/.workbuddy/skills/paper-forensics
+#    （或用 zip：unzip paper-forensics-1.0.0.zip -d ~/.workbuddy/skills/）
 
-# 方式二：从 zip 解压（平台上传用）
-unzip paper-forensics-1.0.0.zip -d ~/.workbuddy/skills/
-```
+# 2) 拉依赖（默认 dry-run，先看一眼计划）
+python ~/.workbuddy/skills/paper-forensics/scripts/fetch_deps.py
+python ~/.workbuddy/skills/paper-forensics/scripts/fetch_deps.py --yes
 
-装完先跑自检（这是每次启动的第一件事，跑在路由之前）：
-
-```bash
+# 3) 自检
 python ~/.workbuddy/skills/paper-forensics/scripts/check_env.py
 ```
 
-- 退出码 `0` = 可以进入取证流程；`2` = 有阻塞项（缺解释器/poppler/核心包），停。
-- 缺依赖时：`python scripts/install_deps.py`（**默认 dry-run**），看清楚再 `--yes`。
+- `fetch_deps.py` 会 clone 下面五个仓库到 `$PF_SKILLS_ROOT`（默认 `<skill>/_deps`），
+  用 `--depth 1` + sparse-checkout，不拖整仓。
+- 自检退出码 `0` = 可进入取证流程；`2` = 有阻塞项（缺解释器 / poppler / 核心包），停。
+- Python 包缺失：`python scripts/install_deps.py`（同样默认 dry-run）。
+
+### 前置依赖（不随本仓库分发）
+
+| key | 仓库 | 提供什么 | 缺了会怎样 |
+|---|---|---|---|
+| `IA` | [ai4s-research/ai4s-skills](https://github.com/ai4s-research/ai4s-skills)（`skills/integrity-auditor`） | 7 个取证脚本（图片/数字主力） | 图片与数字轨全不可用 |
+| `RIA` | [cylqwe7855-alt/research-integrity-auditor](https://github.com/cylqwe7855-alt/research-integrity-auditor) | 数字取证备用（云端，未发表稿禁用） | 数字轨少一条互证 |
+| `GENG` | [wooly99/geng-academic-fraud-detector](https://github.com/wooly99/geng-academic-fraud-detector) | 前置筛查（L1，只圈候选） | 少一层候选筛选 |
+| `FC` | [Lego1997/fact-checker-skill](https://github.com/Lego1997/fact-checker-skill) | 引用存在性（需联网） | `ref.existence` 不可用 |
+| `SA` | [Boom5426/Nature-Paper-Skills](https://github.com/Boom5426/Nature-Paper-Skills)（`skills/core/submission-audit`） | 图号引用归集 | `figure.citation` 不可用 |
+
+**目录怎么找**：`references/paths.yaml` 不写死绝对路径，只登记相对布局。解析顺序：
+
+1. `references/paths.local.yaml`（`setup_paths.py --write` 生成，优先）
+2. 环境变量 `PF_SKILLS_ROOT`
+3. `search_roots`：`~/.workbuddy/skills-src`、`<skill>/_deps` 等
+4. 每个 skill 独立搜索，允许散落在不同目录
+
+依赖放在别处时，两种办法二选一：
+
+```bash
+# A. 临时：设环境变量
+export PF_SKILLS_ROOT=/data/skills-src          # PowerShell: $env:PF_SKILLS_ROOT="D:\skills-src"
+
+# B. 固化：写本地覆盖（不改 paths.yaml）
+python scripts/setup_paths.py --root /data/skills-src --write
+python scripts/setup_paths.py --remove          # 想回到自动探测
+```
 
 ## 依赖
 
@@ -58,7 +89,7 @@ python ~/.workbuddy/skills/paper-forensics/scripts/check_env.py
 | 外部 skill | `integrity-auditor`（主力）、`research-integrity-auditor`、`geng-academic-fraud-detector`、`fact-checker-skill`、`submission-audit` | 对应 slot 不可用 |
 | R（可选） | `R` + `statcheck` | `num.grim_pvalue` 无法批量 |
 
-路径全部写在 `references/paths.yaml`，每条都实测过；缺失项标 `exists: false`，不会假装可用。
+依赖位置不写死：`references/paths.yaml` 只登记相对布局，由 `PF_SKILLS_ROOT` / `search_roots` / `paths.local.yaml` 解析；找不到的项在自检里逐条标 `MISSING`，不会假装可用。
 
 ## 用法
 
@@ -96,7 +127,9 @@ paper-forensics/
 ├── SKILL.md                     调度入口（≤150 行）
 ├── scripts/
 │   ├── check_env.py             六层环境自检（退出码 2 = 阻塞）
-│   ├── install_deps.py          依赖安装（默认 dry-run，带护栏）
+│   ├── fetch_deps.py            拉取五个依赖 skill（默认 dry-run）
+│   ├── setup_paths.py           生成/删除 paths.local.yaml
+│   ├── install_deps.py          Python 包安装（默认 dry-run，带护栏）
 │   └── render_report.py         ledger → 单文件 HTML（先 lint 后渲染）
 ├── references/
 │   ├── routing.yaml             15 条 route + 三模式流水线 + 参数漂移
