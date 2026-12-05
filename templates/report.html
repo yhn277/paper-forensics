@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} · 质疑材料</title>
+<style>
+{{CSS}}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="kicker">发表后质疑材料 · paper-forensics · {{MODE}}</div>
+    <h1>{{TITLE}}</h1>
+    <table class="meta">
+{{META_ROWS}}
+    </table>
+{{BANNERS}}
+  </header>
+
+  <nav class="toc">
+    <h2>目录</h2>
+    <ol>
+{{TOC}}
+    </ol>
+  </nav>
+
+  <main>
+{{SECTIONS}}
+
+{{MANUAL}}
+
+{{CANDIDATES}}
+
+{{SUMMARY}}
+  </main>
+
+  <footer>
+    <div class="legend">
+      <strong>证据等级</strong>：L2 = 定位 + 量化 + 可复现；L3 = 再加可交付的证据链。<br>
+      <strong>严重度</strong>：高 = 强异常且影响结论；中 = 明显不一致；低 = 可能无害。
+    </div>
+{{FOOTER}}
+  </footer>
+
+</div>
+<script>
+{{JS}}
+</script>
+</body>
+</html>

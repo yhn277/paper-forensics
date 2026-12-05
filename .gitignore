@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+install.log
+runs/
+dist/
+.DS_Store

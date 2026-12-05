@@ -1,0 +1,200 @@
+# paper-forensics · paths.yaml v0.1
+# 作用：把 routing.yaml 里的逻辑名（integrity-auditor#image_dup.py）解析成磁盘真路径。
+#
+# 验证记录：2026-12-05T21:59+08:00，本会话逐条 `test -f` + `stat -c%s`。
+#   只有 exists: true 且 bytes > 0 的条目才允许被 routing 引用；
+#   exists: false 的条目保留在表里，是为了让 check_env.py L6 每次都能报出来，
+#   而不是从表里删掉假装没有这个能力。
+# 硬规则：本文件里不许出现"推测的路径"。新增一条 = 先 ls 到，再写。
+
+version: 0.1
+verified_at: "2026-12-05T22:22:07+08:00"
+verified_host: "win32 / Git Bash / python 3.13.14"
+verified_method: "test -f + stat -c%s；check_env.py L6 每次启动重跑 stat"
+
+roots:
+  IA:   "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor"
+  RIA:  "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/research-integrity-auditor"
+  GENG: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/geng-academic-fraud-detector"
+  FC:   "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/fact-checker-skill"
+  SA:   "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/Nature-Paper-Skills/skills/core/submission-audit"
+
+# kind: python = 可执行脚本；doc = 供 agent 读的规范文档；skill = SKILL.md 入口
+assets:
+
+  # ---------- #1 integrity-auditor ----------
+  - id: IA.skill
+    skill: integrity-auditor
+    logical: "integrity-auditor#SKILL.md"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/SKILL.md"
+    kind: skill
+    exists: true
+    bytes: 20227
+
+  - id: IA.image_dup
+    skill: integrity-auditor
+    logical: "integrity-auditor#image_dup.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/image_dup.py"
+    kind: python
+    exists: true
+    bytes: 4573
+    requires: [PIL]
+    cli: 'python "{path}" <img...> [--strong 16] [--similar 32]'
+    exit_semantics: "恒返回 0；**退出码不携带信息**，只能读 stdout 表格"
+
+  - id: IA.image_dup_orb
+    skill: integrity-auditor
+    logical: "integrity-auditor#image_dup_orb.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/image_dup_orb.py"
+    kind: python
+    exists: true
+    bytes: 7997
+    requires: [cv2, numpy]
+    cli: 'python "{path}" <img...> [--strong 30] [--weak 12] [--max-features 500] [--ratio 0.75]'
+    exit_semantics: "flags>0 → exit 1；flags=0 → exit 0。**exit 0 ≠ 没复用**（kp=0 时同样 0）"
+    stdout_contract: "逐图 `kp=<n>`；每对一行 `<a> <b> <matches> <same|mirror> <flag>`"
+
+  - id: IA.panel_split
+    skill: integrity-auditor
+    logical: "integrity-auditor#panel_split.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/panel_split.py"
+    kind: python
+    exists: true
+    bytes: 6412
+    requires: [PIL, numpy]
+    cli: 'python "{path}" <figure.png> <out_dir> --min-gutter-px 6 --min-panel-px 50'
+    notes: "脚本默认 18 / 80，与打假卷路由参数 6 / 50 不同；routing 必须显式传参，否则行为与文档不符"
+
+  - id: IA.channel_check
+    skill: integrity-auditor
+    logical: "integrity-auditor#channel_check.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/channel_check.py"
+    kind: python
+    exists: true
+    bytes: 6193
+    requires: [PIL, numpy]
+    cli: 'python "{path}" <cell.png...> [--pure-thresh 0.20] [--mixed-thresh 0.50]'
+    notes: "脚本 --pure-thresh 默认 0.30，文档阈值 0.20；要复现 Wang Ping Fig 2f 校准必须显式传 0.20"
+
+  - id: IA.decimal_match
+    skill: integrity-auditor
+    logical: "integrity-auditor#decimal_match.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/decimal_match.py"
+    kind: python
+    exists: true
+    bytes: 11236
+    requires: [openpyxl]
+    cli: 'python "{path}" <book.xlsx...> --digits 2 --min-class 8 --min-distinct 6 --ratio 3.0'
+
+  - id: IA.magnitude_consistency
+    skill: integrity-auditor
+    logical: "integrity-auditor#magnitude_consistency.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/magnitude_consistency.py"
+    kind: python
+    exists: true
+    bytes: 20665
+    requires: [openpyxl]
+    cli: 'python "{path}" --text <paper.txt> --xlsx <book.xlsx> [--min-value 10.0]'
+
+  - id: IA.xlsx_aggregate_consistency
+    skill: integrity-auditor
+    logical: "integrity-auditor#xlsx_aggregate_consistency.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/xlsx_aggregate_consistency.py"
+    kind: python
+    exists: true
+    bytes: 14723
+    requires: [openpyxl]
+    cli: 'python "{path}" <book.xlsx...> [--tol-low 0.001] [--tol-high 0.05] [--entity-overlap 0.5]'
+
+  - id: IA.ref.image_evidence
+    skill: integrity-auditor
+    logical: "integrity-auditor#01-image-evidence.md"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/references/01-image-evidence.md"
+    kind: doc
+    exists: true
+    bytes: 9880
+    sections_used: ["dHash 灰区分诊 (67-70)", "通道阈值 (88)", "Check 4 人工目测 (94-103)"]
+
+  - id: IA.ref.numerical_evidence
+    skill: integrity-auditor
+    logical: "integrity-auditor#02-numerical-evidence.md"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/references/02-numerical-evidence.md"
+    kind: doc
+    exists: true
+    bytes: 26843
+    sections_used: ["Check 1 / 1.1-1.3 配方", "1.6-1.7 量级与聚合", "P-value-sanity"]
+
+  - id: IA.ref.grading
+    skill: integrity-auditor
+    logical: "integrity-auditor#04-evidence-grading.md"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/references/04-evidence-grading.md"
+    kind: doc
+    exists: true
+    bytes: 6931
+    note: "它的 Level 1-4 是**严重度**，不是本项目 L0-L3 证据等级；两套编号禁止混用"
+
+  # ---------- #2 research-integrity-auditor ----------
+  - id: RIA.numeric_forensics
+    skill: research-integrity-auditor
+    logical: "research-integrity-auditor#numeric_forensics.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/research-integrity-auditor/scripts/numeric_forensics.py"
+    kind: python
+    exists: true
+    bytes: 12437
+    requires: [openpyxl, numpy]
+    precondition: "打假卷记载其输入链路依赖 MinerU 云；未发表稿禁用"
+
+  - id: RIA.build_evidence_ledger
+    skill: research-integrity-auditor
+    logical: "research-integrity-auditor#build_evidence_ledger.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/research-integrity-auditor/scripts/build_evidence_ledger.py"
+    kind: python
+    exists: true
+    bytes: 55207
+    precondition: "同上；另需其 bin/install.js 的运行时，未验证"
+
+  # ---------- #3 前置筛查 ----------
+  - id: GENG.skill
+    skill: geng-academic-fraud-detector
+    logical: "geng-academic-fraud-detector#SKILL.md"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/geng-academic-fraud-detector/SKILL.md"
+    kind: skill
+    exists: true
+    bytes: 9089
+    note: "无脚本，纯清单；产出只能进 candidates[]"
+
+  # ---------- #4 引用存在性 ----------
+  - id: FC.skill
+    skill: fact-checker-skill
+    logical: "fact-checker-skill#SKILL.md"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/fact-checker-skill/SKILL.md"
+    kind: skill
+    exists: true
+    bytes: 16788
+    requires_network: true
+    note: "无脚本；Phase-3 靠检索，判定为布尔值"
+
+  # ---------- #11 图号引用（2026-12-05 22:21 从 GitHub 补齐） ----------
+  - id: SA.skill
+    skill: submission-audit
+    logical: "submission-audit#SKILL.md"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/Nature-Paper-Skills/skills/core/submission-audit/SKILL.md"
+    kind: skill
+    exists: true
+    bytes: 8676
+    source: "https://github.com/Boom5426/Nature-Paper-Skills（git clone --depth 1，2026-12-05）"
+
+  - id: SA.check_figure_refs
+    skill: submission-audit
+    logical: "submission-audit#check_figure_refs.py"
+    path: "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/Nature-Paper-Skills/skills/core/submission-audit/scripts/check_figure_refs.py"
+    kind: python
+    exists: true
+    bytes: 6195
+    requires: []          # 纯标准库：argparse / re / sys / collections / pathlib
+    cli: 'python "{path}" <paper.txt ...>'
+    stdout_contract: "每个图号一行：`Fig. N: mentions=.., whole_figure_refs=.., panels=..`；解析失败走 stderr 并以 exit 1 结束"
+    capability: "只做**引用归集**（哪些图号被引用、提及次数、面板集合）。**不读图注、不判断存在性**——"
+    capability_gap: "打假卷原写'缺失的图号/面板号 + 文件位置'，与脚本实际行为不符；存在性须第二步人工对差（脚本输出 vs 图注清单）"
+    note: "实测：对 Nature 39 页正文输出主图 10 + ED 12 = 22 行；对含 'Fig. 7' 的假文本照样输出 Fig.7，不会报缺失"
+    caveat: "输入若是 pdftotext -layout，双栏排版会把左右栏粘成一行（实测第 919 行 'Extended Data … Fig. 9i' 被算进 ED Fig.9）；-raw 更差（少 5 个图号且 exit 1）。表只能当线索，不能当清单"

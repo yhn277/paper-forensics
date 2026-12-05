@@ -1,0 +1,442 @@
+# paper-forensics · routing.yaml v1.0
+# 基线：01-打假卷.md 第七节 v0.1。本版是**落地**，不是重写：
+#   - 保留全部 15 条 route 的 id / slot / never / evidence_level / gives；
+#   - 改动 5 处，逐处标 [改] 并给理由：
+#       [改]1 R-NUM-03：把 r-package statcheck 从 fallback 剔到 external/manual_run
+#       [改]2 R-NUM-04：fallback 去掉 submission-audit（图号脚本不解决 n 不一致）
+#       [改]3 R-IMG-05 / R-IMG-03：参数全部显式化（脚本默认与文档值不同，见 paths.yaml notes）
+#       [改]4 G1 边界：kp<50 只废 ORB 路径，不废 dHash 等独立证据（回归后修正）
+#       [改]5 R-FIG-01：补齐资产后恢复 primary，但把 scope 限定为"引用归集 + 人工对差"；
+#   - primary/fallback 不再写裸逻辑名，改指向 paths.yaml 的 asset id（跑前解析成真路径）。
+#
+# 约定：
+#   primary: null  ⇒ 必须有 action，且 outputs_to 默认 candidates
+#   gates          ⇒ 该 route 执行时必过的硬门禁（见 gates.md）
+#   modes          ⇒ 允许在哪些模式调用；defense 的路由方向是反的（见 pipelines.defense）
+#   outputs_to     ⇒ findings | candidates | findings_if_quantified
+#                    findings_if_quantified = 有"数值+阈值"才进 findings，否则进 candidates
+#                    （这是对打假卷"L1 不出报告"的落地口径：manual_checklist 默认 candidates，
+#                      补齐 L2 配方证据后可进 findings。判定交给 G3，不靠人记）
+
+version: 1.0
+unit: slot-route
+baseline: "01-打假卷.md §7 routing 草案 v0.1"
+
+constants:
+  kp_hard: 50            # G1 硬线：低于此值剔除，转人工
+  kp_warn: 150           # 50–150 黄区：允许出结论，但 must_note 里必须写"kp 偏低可能漏检"
+  flat_std_min: 3.0      # G1.b：灰度标准差低于此值 → 平坦图，dHash 无判别力
+  flat_levels_min: 5     # G1.b：灰阶数低于此值 → 同上（纯白/纯色/双色图）
+  dhash_strong: 16       # < 16 强候选
+  dhash_gray_hi: 60      # 16–60 必须上 ORB；>60 不等于清白（实测同图 rot90=107）
+  orb_strong: 30
+  orb_weak: 12
+  channel_dapi_max: 0.20 # 必须显式传 --pure-thresh 0.20（脚本默认 0.30，见 [改]3）
+  channel_merge_low: 0.5
+  channel_merge_high: 0.9
+  panel_min_gutter: 6    # 必须显式传（脚本默认 18）
+  panel_min_panel: 50    # 必须显式传（脚本默认 80）
+  min_pdf_image_width: 500
+  decimal: {digits: 2, min_class: 8, min_distinct: 6, ratio: 3.0}
+
+# 参数漂移：上游脚本默认值 ≠ 打假卷文档值。必须显式传，不许依赖默认值。
+# 实测（2026-12-05，Nature PDF 页图）：
+#   panel_split 用默认 18/80，p17 出 43 个面板；用文档值 6/50 出 85 个 —— 默认值会漏掉近一半子面板。
+param_drift:
+  - script: IA.panel_split
+    defaults: {min_gutter_px: 18, min_panel_px: 80}
+    required: {min_gutter_px: 6, min_panel_px: 50}
+    why: "打假卷 §3.1 / 01-image-evidence.md 示例用 6/50；默认值漏窄白缝，15 行内直接少一半面板"
+  - script: IA.channel_check
+    defaults: {pure_thresh: 0.30, mixed_thresh: 0.50}
+    required: {pure_thresh: 0.20, mixed_thresh: 0.50}
+    why: "0.20 是 Wang Ping Fig 2f 单例校准值；脚本默认 0.30 是通用值，不传就不是那套校准，免责标记也就失去意义"
+
+enum:                    # 封闭枚举：14 个检测 slot + 1 个前置筛查
+  - image.duplicate
+  - image.geometric
+  - image.local_region
+  - image.wb_band
+  - image.channel_mislabel
+  - image.splice          # [新增·已纳入]
+  - num.duplicate
+  - num.decimal_signature
+  - num.grim_pvalue
+  - num.samplesize
+  - num.unit_scale        # [新增·已纳入]
+  - table.text_mismatch
+  - ref.existence
+  - figure.citation       # [新增·已纳入；只做引用归集，存在性需人工对差]
+  - pre.image_candidates  # 前置筛查，不属检测 slot
+
+routes:
+
+  # ================= 图片轨 =================
+  - id: R-IMG-01
+    slot: image.duplicate
+    detection: 图片整体复用（跨图/跨面板）
+    primary: IA.image_dup
+    fallback: [IA.image_dup_orb]
+    requires_assets: [IA.image_dup, IA.image_dup_orb]
+    requires_env: [PIL, numpy]
+    modes: [quick, full, defense]
+    outputs_to: findings
+    gates: [G1, G2]
+    evidence_level: L2
+    gives: [dHash距离, aHash距离, 面板ID]
+    params: "--strong 16 --similar 32；须先 panel_split 出子面板；先过 G1.b 平坦度（std≥3 且灰阶≥5）"
+    never:
+      - "低纹理面板（kp<50）未过守卫就下结论"
+      - "空白/纯色图（std<3）用 dHash=0 判复用"
+      - "整膜级结论外推到条带级"
+      - "用 dHash>60 证明无复用"
+    manual_review: true
+    est: "1–3 min/对"
+
+  - id: R-IMG-02
+    slot: image.geometric
+    detection: 图片几何变换（旋转/翻转/裁剪/亮度）
+    primary: IA.image_dup_orb
+    fallback: [IA.image_dup]
+    requires_assets: [IA.image_dup_orb]
+    requires_env: [cv2, numpy]
+    modes: [quick, full, defense]
+    outputs_to: findings
+    gates: [G1]
+    evidence_level: L2
+    gives: [ORB匹配数, orient(same|mirror), 逐图kp数]
+    params: "nfeatures=500, ratio=0.75, --strong 30 --weak 12, 含水平镜像描述子"
+    never:
+      - "非等比拉伸（不在保证范围）"
+      - "kp=0 的图（无判别力）"
+      - "把 orient=same 当成未翻转的证明"
+      - "非等比拉伸后仍按 L2 结论"
+    manual_review: true
+    est: "2–8 s/对"
+    note: "实测 2026-12-05：orig vs rot90/flipH/rot180 → 381 matches，orient 正确区分"
+
+  - id: R-IMG-03
+    slot: image.local_region
+    detection: 图片局部复用（子区域/裁剪后复用）
+    primary: IA.panel_split
+    fallback: [IA.image_dup_orb]
+    requires_assets: [IA.panel_split, IA.image_dup, IA.image_dup_orb]
+    requires_env: [PIL, numpy, cv2]
+    modes: [quick, full, defense]
+    outputs_to: findings
+    gates: [G1, G2]
+    evidence_level: L2
+    gives: [子面板PNG, 子块边界坐标, 子块间dHash]
+    params: "--min-gutter-px 6 --min-panel-px 50（必显式传，脚本默认 18/80）"
+    never:
+      - "无可疑区坐标就全图跑（无滑窗，等于没查）"
+      - "把子块距离<16 直接写成确认"
+    manual_review: true
+    requires_human_roi: true
+    est: "10–20 min/图（含人工圈区）"
+
+  - id: R-IMG-04
+    slot: image.wb_band
+    detection: Western blot 条带级复用
+    primary: null
+    fallback: [IA.image_dup]        # 仅整膜级有效
+    requires_assets: [IA.image_dup]
+    requires_env: [PIL]
+    modes: [quick, full, defense]
+    outputs_to: candidates
+    gates: [G3]
+    evidence_level: L1
+    gives: [人工目测结论, 整膜级dHash(仅整膜)]
+    params: "条带级：无算法；整膜级：panel_split + image_dup"
+    never:
+      - "把整膜级 L2 当成条带级证据"
+      - "无原始 blot 就写确认"
+      - "用 16×16 dHash 距离论证条带清白"
+    manual_review: true
+    action: manual_checklist
+    checklist_ref: "gaps.md#缺口2"
+    est: "30–60 min（含要原图）"
+
+  - id: R-IMG-05
+    slot: image.channel_mislabel
+    detection: 荧光通道错标（标 DAPI 实为 Merge）
+    primary: IA.channel_check
+    fallback: [IA.panel_split]
+    requires_assets: [IA.channel_check, IA.panel_split]
+    requires_env: [PIL, numpy]
+    modes: [quick, full, defense]
+    outputs_to: findings
+    gates: []
+    evidence_level: L2
+    gives: [子图G/B比值, 通道分类标签]
+    params: "--pure-thresh 0.20 --mixed-thresh 0.50（必显式传；脚本默认 0.30）"
+    never:
+      - "换仪器/换染料不重校阈值就套 0.20 / 0.5–0.9"
+      - "不写'阈值仅单例校准'的免责标记"
+    manual_review: true
+    must_note: "阈值来自 Wang Ping Fig 2f 单例，未在本机重校"
+    est: "2–5 min/图"
+
+  - id: R-IMG-06
+    slot: image.splice          # [新增·已纳入枚举]
+    detection: 背景拼接、接缝、局部修补
+    primary: null
+    fallback: []
+    requires_assets: []
+    modes: [quick, full, defense]
+    outputs_to: candidates
+    gates: [G3]
+    evidence_level: L1
+    gives: [人工目测描述, 对比度拉伸截图(标记为 derived)]
+    params: "无工具；人工按 gaps.md 缺口1 的四步清单"
+    never:
+      - "把人工目测写成算法结论"
+      - "写'确认'"
+      - "把增强图当原图放进原始材料"
+    manual_review: true
+    action: manual_checklist
+    checklist_ref: "gaps.md#缺口1"
+    est: "10–15 min/图"
+
+  # ================= 数字轨 =================
+  - id: R-NUM-01
+    slot: num.duplicate
+    detection: 数字重复（整行重复 / 定差列 / 完全相关）
+    primary: IA.decimal_match        # 1.1–1.3 配方内联在 02-numerical-evidence.md，无独立脚本
+    fallback: [RIA.numeric_forensics]
+    requires_assets: [IA.decimal_match, IA.ref.numerical_evidence, RIA.numeric_forensics]
+    requires_env: [openpyxl, numpy]
+    modes: [full, defense]
+    outputs_to: findings
+    gates: []
+    evidence_level: L3
+    gives: [命中列对/行号, 恒定差值, r值]
+    params: "max(|diff-median|)<1e-9；r>0.99999；行内≥4 数值"
+    never:
+      - "未发表稿送进 MinerU 云"
+      - "用重复行直接判造假（技术性重复合法）"
+    manual_review: true
+    est: "20–40 min"
+
+  - id: R-NUM-02
+    slot: num.decimal_signature
+    detection: 跨单元格尾数签名重复（编造指纹）
+    primary: IA.decimal_match
+    fallback: [RIA.numeric_forensics]
+    requires_assets: [IA.decimal_match]
+    requires_env: [openpyxl]
+    modes: [quick, full, defense]
+    outputs_to: findings
+    gates: []
+    evidence_level: L3
+    gives: [尾数签名, 期望倍数, 逐单元格地址]
+    params: "--digits 2 --min-class 8 --min-distinct 6 --ratio 3.0；严格模式"
+    never:
+      - "拿 PDF 截图当输入（必须源数据 XLSX）"
+      - "对 <30 个单元格的列下结论"
+    manual_review: true
+    est: "3–10 min/本"
+
+  - id: R-NUM-03
+    slot: num.grim_pvalue
+    detection: p 值不一致 / 统计不可能值（GRIM、SD-SEM 不自洽）
+    primary: null
+    fallback: []
+    external:                        # [改]1：把不是 skill 的东西从 fallback 里剔出去
+      - name: statcheck
+        kind: r-package
+        requires: R
+        action: manual_run
+        cmd: 'Rscript -e ''statcheck::statcheck("paper.pdf")'''
+    requires_assets: [IA.ref.numerical_evidence]
+    requires_env: []
+    modes: [full, defense]
+    outputs_to: findings_if_quantified
+    gates: [G3]
+    evidence_level: L2
+    gives: [公式, 输入值, 复算结果, 差值]
+    params: "scipy.stats 复算（scipy 在位）；批量用 external:statcheck"
+    never:
+      - "无 t/F/df 或 mean/SD/n 就复算"
+      - "把复算当成作者原始数据"
+      - "把 external:statcheck 写成 primary/fallback（它不是 skill）"
+    manual_review: true
+    action: manual_checklist
+    checklist_ref: "IA.ref.numerical_evidence#P-value-sanity"
+    est: "5–10 min/条"
+
+  - id: R-NUM-04
+    slot: num.samplesize
+    detection: 样本量矛盾（正文/图注/方法/补充 的 n 不一致）
+    primary: IA.ref.numerical_evidence   # Check-1：人工抽取后逐处对齐，无脚本
+    fallback: []                          # [改]2：图号脚本只归集引用，解决不了 n 不一致，故不列
+    requires_assets: [IA.ref.numerical_evidence]
+    requires_env: []
+    modes: [full, defense]
+    outputs_to: findings_if_quantified
+    gates: [G3]
+    evidence_level: L2
+    gives: [每处n的页码与位置, 不一致列表]
+    params: "人工抽取后逐处对齐（无脚本）"
+    never:
+      - "只看正文不看图注"
+      - "补充材料里的 n 不查"
+    manual_review: true
+    action: manual_recipe
+    est: "30–60 min"
+
+  - id: R-NUM-05
+    slot: num.unit_scale        # [新增·已纳入]
+    detection: 单位量级错（TWh/GWh）、跨表同一聚合量不符
+    primary: IA.magnitude_consistency
+    fallback: [IA.xlsx_aggregate_consistency]
+    requires_assets: [IA.magnitude_consistency, IA.xlsx_aggregate_consistency]
+    requires_env: [openpyxl]
+    modes: [full, defense]
+    outputs_to: findings
+    gates: []
+    evidence_level: L2
+    gives: [两处数值, 单位, 倍数关系, 实体名]
+    params: "--tol-low 0.001 --tol-high 0.05 --entity-overlap 0.5"
+    never:
+      - "跨单位族硬比（如 kV vs TWh）"
+      - "--min-value 1 全量跑（噪声淹没）"
+    manual_review: true
+    est: "5–15 min"
+
+  # ================= 表格 / 引用 / 图号 =================
+  - id: R-TAB-01
+    slot: table.text_mismatch
+    detection: 表格与正文不符（同一数值多处不一致）
+    primary: IA.ref.numerical_evidence    # Check-1
+    fallback: [RIA.build_evidence_ledger]
+    requires_assets: [IA.ref.numerical_evidence, RIA.build_evidence_ledger]
+    requires_env: [openpyxl]
+    modes: [full, defense]
+    outputs_to: findings_if_quantified
+    gates: [G3]
+    evidence_level: L2
+    gives: [各处页码/表号, 原值, 差异]
+    params: "多处对齐；以源数据 XLSX 为准"
+    never:
+      - "以 PDF 抽取值为准（须回源数据 XLSX）"
+    manual_review: true
+    est: "20–40 min"
+
+  - id: R-REF-01
+    slot: ref.existence
+    detection: 引用不存在（幽灵文献）
+    primary: FC.skill
+    fallback: [doi.org解析, pubmed查询]
+    requires_assets: [FC.skill]
+    requires_env: []
+    requires_network: true
+    modes: [quick, full, defense]
+    outputs_to: findings
+    gates: []
+    evidence_level: L2
+    gives: [DOI解析布尔, PubMed记录, 撤稿/PubPeer状态]
+    params: "DOI 404 + 无 PubMed 记录 = 确认不存在"
+    never:
+      - "离线环境使用"
+      - "只凭标题搜不到就判不存在"
+      - "未发表稿送云端检索"
+    manual_review: true
+    est: "1–2 min/条"
+
+  - id: R-FIG-01
+    slot: figure.citation        # [新增·已纳入枚举]
+    detection: 正文引用的图号/面板与图注不一致（编号错位、引用了不存在的图）
+    primary: SA.check_figure_refs
+    fallback: []
+    requires_assets: [SA.check_figure_refs, SA.skill]
+    requires_env: []
+    modes: [full]
+    outputs_to: findings_if_quantified
+    gates: [G3]
+    evidence_level: L2
+    gives: [引用图号清单, 每号提及次数, 面板集合, 第二步对差的图注清单]
+    params: "第一步：check_figure_refs.py <paper.txt> → 引用集合；第二步：人工从图注抽图号集合 → 求差"
+    scope: "脚本只做引用归集，**不判断存在性**；存在性=引用集合 vs 图注集合的对差，差集必须两人复核后才写"
+    never:
+      - "把 check_figure_refs 的输出当成存在性判定（它只数引用，不读图注）"
+      - "只跑第一步就宣称'图号无异常'"
+      - "把 -layout 文本的归集表当完整清单（双栏会粘连；实测 ED Fig.9 吃掉主图 Fig.9i）"
+      - "当成图片复用证据"
+    manual_review: true
+    two_step: true
+    step2_manual: "图注清单对差（gaps.md 未覆盖，属人工）"
+    est: "第一步 1 min；第二步 10–20 min"
+    note: "2026-12-05 补齐资产后实测：Nature 39 页正文 → Fig.1–12 + ED Fig.1–12 的 mentions/panels；对假文本中的 Fig.7 不报缺失"
+
+  # ================= 前置筛查（不进 report） =================
+  - id: R-PRE-01
+    slot: pre.image_candidates
+    detection: 圈出"值得跑脚本"的图/表
+    primary: GENG.skill
+    fallback: []
+    requires_assets: [GENG.skill]
+    requires_env: []
+    modes: [full, defense]
+    outputs_to: candidates
+    gates: [G3]
+    evidence_level: L1
+    gives: [可疑图号/表号清单]
+    params: "六式逐条过"
+    never:
+      - "把筛查结论写进证据段"
+      - "用它的严重度分级当定级"
+    manual_review: true
+    est: "10–20 min"
+
+# ============================================================
+# 流水线：三种模式下的调用顺序
+#   quick   = 单点质疑，10–20 min，只出 1 张 issue card
+#   full    = 全文体检，半天，出 ledger + report-full/lite
+#   defense = 应诉自证，1–2 天，**方向相反**
+# ============================================================
+pipelines:
+
+  quick:
+    precondition: "用户能指出具体一处（图号 / 数值 / 引文）"
+    steps:
+      - {do: "取料：只取该页", cmd: "pdftoppm -r 300 -png -f <p> -l <p> paper.pdf page", gate: null}
+      - {do: "若涉及图片", route: [R-IMG-01, R-IMG-02], note: "同一对图 dHash → 灰区则 ORB → G1 守卫"}
+      - {do: "若涉及数字", route: [R-NUM-02], note: "必须源数据 XLSX"}
+      - {do: "若涉及引文", route: [R-REF-01]}
+      - {do: "出 issue-card", route: [], note: "1 条 finding + defense 三段"}
+    stop_if:
+      - "kp<50 且无其他证据 → 只出 candidates，不出 card"
+      - "需要 L3 才能说话但拿不到源数据 → 停，写'证据不足'"
+
+  full:
+    precondition: "有 PDF；有源数据 XLSX 更好（没有则数字轨降级）"
+    steps:
+      - {order: 1, do: "取文", cmd: "pdftotext -layout paper.pdf paper.txt"}
+      - {order: 2, do: "筛图元（硬约束，不做会吐 1000+ 碎片）",
+         cmd: "pdfimages -list paper.pdf | awk 'NR>2 && $4>=500 {print $1,$2,$4\"x\"$5}'"}
+      - {order: 3, do: "按页抽图", cmd: "pdfimages -f <p> -l <p> -png paper.pdf panels/"}
+      - {order: 4, do: "切面板", route: [R-IMG-03]}
+      - {order: 5, do: "dHash 全比", route: [R-IMG-01]}
+      - {order: 6, do: "ORB 只打灰区（16–60）+ kp 守卫", route: [R-IMG-02]}
+      - {order: 7, do: "数字五扫", route: [R-NUM-01, R-NUM-02, R-NUM-05]}
+      - {order: 8, do: "n 与 p 核对", route: [R-NUM-04, R-NUM-03]}
+      - {order: 9, do: "引用与图号", route: [R-REF-01, R-FIG-01]}
+      - {order: 10, do: "前置筛查补漏（可选）", route: [R-PRE-01]}
+      - {order: 11, do: "分级出报告", route: [], note: "lint 10 条 + report-full/lite"}
+    stop_if:
+      - "G1 命中（kp<50）→ 该图转人工，其余继续"
+      - "G3 命中（L1 进 findings）→ 整份作废，回退重排"
+      - "openpyxl 缺失 → 数字轨全部 UNAVAILABLE，报告顶部挂横幅"
+
+  defense:
+    precondition: "对方已指出具体一处（图号 / 数值 / 引文 / 结论）"
+    direction: reverse      # 先看指控，再选能出"差异量化"的工具；不是"再查一遍全文"
+    steps:
+      - {order: 1, do: "读指控，定位到 slot", note: "指控是'图 2A 复用'→ R-IMG-01/02；是'数字重复'→ R-NUM-01/02"}
+      - {order: 2, do: "只跑能出差异量化的 route", note: "要的是'两张图确实不同/相同'的数，不是重新体检"}
+      - {order: 3, do: "交原始未裁剪图 + 元数据", note: "能自证清白的只有原始数据，工具只负责量化"}
+      - {order: 4, do: "出 issue-card（自证版）", note: "defense 三段改成'对方会说/我拿什么顶/我在哪失效'"}
+    stop_if:
+      - "对方指的那一处，本 skill 无对应能力（如条带级）→ 直接说'本工具答不了'，不要绕"
+      - "self_check 需要 dHash 距离自证 → 拒绝：同图旋转就是 107"

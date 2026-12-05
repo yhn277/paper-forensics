@@ -1,0 +1,118 @@
+---
+name: paper-forensics
+version: 1.0.0
+description: 论文打假取证总则。给一篇已发表论文，按 slot 路由调度 integrity-auditor 等 skill 的取证脚本，产出带定量证据的 HTML 质疑材料。三种模式：quick 单点质疑 / full 全文体检 / defense 应诉自证。只调度，不执行；不自己比对图片、不自己算 p 值。
+---
+
+# paper-forensics · 打假取证总则
+
+**只调度，不执行。** 本 skill 不实现任何取证算法：不自己比对图片、不自己算 p 值、不自己下判定。
+发现自己在"看两张图像不像"或"心算 p 值"——停，那是 `integrity-auditor` 的活。
+
+## 一、什么时候用
+
+| 用 | 不用 |
+|---|---|
+| 已发表论文的发表后质疑（PubPeer 式） | 投稿前语言润色、审稿意见（那属审稿轨） |
+| 需要"定位 + 量化 + 可复现"的证据 | 只需要"我觉得可疑"的提示（那连 L1 都算不上） |
+| 图片复用/变换、数字重复、引用不存在、图号错位 | 文本抄袭、AI 生成痕迹（本卷未收，见 `02-审稿卷`，**已封存不读**） |
+
+## 二、启动顺序（不可跳步）
+
+```
+1. python scripts/check_env.py --out <run_dir>/env.json
+   → 退出码 2 = 有阻塞项，停。不许"先跑起来再说"。
+2. 读 references/routing.yaml（只读它，不要把 references/ 全塞进上下文）
+3. 定模式（quick / full / defense），只走 pipelines.<mode> 里的步骤
+4. 每条 route 执行前，按 paths.yaml 把 asset id 解析成真路径；stat 不到 → 标 MISSING，不许猜
+5. 出 ledger.json → python scripts/render_report.py --ledger ... --out-dir ...
+```
+
+环境缺失时：`python scripts/install_deps.py`（**默认 dry-run**）→ 给人看计划 → 只有 `full` 模式可加 `--yes`。
+quick / defense 不自动装环境。
+
+## 三、三种模式
+
+| 模式 | 场景 | 时限 | 产出 | 路由特征 |
+|---|---|---|---|---|
+| `quick` | 只有一处可疑 | 10–20 min | 1 张 issue card | 只跑该处对应 route；G1/G2 仍要过 |
+| `full` | 投稿前自查 | 半天 | ledger + report-full/lite | 先图后数；第 2 步必须先筛图元 |
+| `defense` | 我被质疑了 | 1–2 天 | 自证材料包 + 反证清单 | **方向相反**：先看对方指哪一处，再选能出"差异量化"的工具 |
+
+`defense` 最容易写成"再查一遍全文"，那是错的。对方指"图 2A 复用"，就跑 R-IMG-01/02 给出两张图的
+匹配数与 orient，不是重新体检。
+
+## 四、四条硬门禁（不可协商，详见 references/gates.md）
+
+1. **判别力守卫**：`image.*` 每次执行先查两样——逐图 `kp`（管 ORB）与灰度 `std`/灰阶数（管 dHash）。
+   `kp < 50` → ORB 结果作废；`std < 3` 或灰阶 < 5 → **dHash 结果也作废**（空白图 dHash 恒为 0，
+   会把纯白占位图判成“强复用”）。两种情况都标 `NO-DISCRIMINATIVE-POWER` 转人工；
+   若另有独立证据，须标 `kp_status` 且不得出现被废工具的输出。
+2. **灰区升级**：dHash 落 `16–60` 必须自动触发 ORB，不许停在 dHash；`>60` 也不等于清白（同图旋转实测 107）。
+3. **双数组隔离**：`candidates[]`（L1/候选）与 `findings[]`（L2+，必带定量证据）物理分离。
+   **L1 出现在 findings = 本次输出无效。**
+4. **等级不升格**：工具输出一律"疑似"。写"确认"只允许三种情形：① 两次独立来源重复出现；
+   ② 作者承认；③ 拿到原始图/元数据后仍无法解释。
+
+## 五、调度怎么做（这一步最容易越界）
+
+对每条 route：
+
+```
+读 route.primary → 从 paths.yaml 取 path → 拼命令（params 必须用 routing.constants 的值显式传）
+→ 执行 → 保存原始 stdout 到 findings/<type>/<id>.txt
+→ 解析成 ledger 字段（evidence / quant / details.raw_output）
+```
+
+- **只解析，不计算。** 脚本输出 `matches=381`，就写 381；不要"四舍五入"或"综合判断"。
+- **命令必须落在 ledger 里**，否则别人无法复现。
+- **退出码不是结论。** `image_dup.py` 恒返回 0；`image_dup_orb.py` 有 flag 才返回 1。只读 stdout。
+- `primary: null` 的 route 一律 `manual_checklist`，产出进 `candidates[]`（除非补齐 L2 配方证据）。
+
+## 六、文件地图
+
+| 文件 | 作用 | 什么时候读 |
+|---|---|---|
+| `references/routing.yaml` | 15 条 route + 三模式流水线 + 常量 | **每次必读** |
+| `references/paths.yaml` | asset id → 真路径；`exists:false` 是已核实的缺失 | 解析路径时 |
+| `references/gates.md` | 四条门禁的可执行判定 | 跑 image.* 前 |
+| `references/evidence-grading.md` | L0–L3 / 疑似与确认 / defense 三段 | 写 finding 前 |
+| `references/gaps.md` | 三处硬缺口的人工清单与话术边界 | 遇到条带/拼接/流式时 |
+| `references/redlines.md` | 10 条红线 + 10 条 lint | 出报告前 |
+| `references/report-spec.md` | HTML 骨架、叠加标注、打印 | 渲染报告时 |
+| `references/tone-spec.md` | R1–R5 语体（照抄，不许意译） | 写任何文字前 |
+| `templates/ledger.schema.json` | ledger 结构 | 组装 ledger 时 |
+| `assets/handoff-schema.json` | 交接包结构（做了什么/没做什么/下一步） | 收尾时 |
+
+`SKILL.md` 只做调度；细节全在 references。**不要一次性把 references 全读进来**——那会挤掉路由判断所需的上下文。
+
+## 七、写报告
+
+```
+python scripts/render_report.py --ledger <run_dir>/ledger.json --out-dir <run_dir>
+```
+
+- 先 lint 后渲染：lint 有 FAIL → **不写文件**，退出码 2。10 条检查见 `redlines.md`。
+- 产出 `report-full.html` + `report-lite.html`（单文件、无外链、可离线、可打印）。
+- **人工复查区**：工具没能力的项目（条带级/拼接/流式/图号存在性）不写结论，把原图、原数据、
+  "你可以这样看"三步清单摆进报告，判断权交读者（`ledger.manual_review[]`）。
+- **存疑标签**：`kp<150`、`kp_status=NO-DISCRIMINATIVE-POWER`、或 `human_judgement_required`
+  的条目，标题旁固定挂「存疑，需人工判断」。宁可错杀，不许漏标。
+- 图片标注是**叠加层**（`annotations[]` + SVG），原图字节不动；报告可切"原图/标注图"。
+- 分节无内容写"无"，**不许省略整节**；候选清单单独一节，标题必须写"不构成疑点"。
+
+## 八、什么时候停手（转人工，不给结论）
+
+| 情形 | 动作 |
+|---|---|
+| `kp < 50` | 标 `NO-DISCRIMINATIVE-POWER`，转人工；不写"无复用" |
+| 条带级复用 / 背景拼接 / 流式异常 | 直接说"本工具答不了"，给 `gaps.md` 的人工清单 |
+| 需要源数据 XLSX 但拿不到 | 数字轨全部标 `UNAVAILABLE`，报告顶部挂横幅 |
+| 路径 `exists:false` | 该 route 标 `MISSING`，不许用"应该是这个路径"顶上 |
+| 未发表稿 + 需要云端（RIA/MinerU） | 停。未发表稿禁用云端，只能本地工具 |
+
+## 九、红线（违反即停）
+
+1. 只调度不执行。2. 不读 `02-审稿卷.md`。3. 不把 L1 写成 L2。4. 不为"要有个结论"升格。
+5. 未发表稿不送云端。6. 路径必须 `ls` 过。7. 自动安装先 dry-run。8. 标注不烧进原图。
+9. HTML 不外链。10. 语体不许意译。

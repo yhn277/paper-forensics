@@ -1,0 +1,179 @@
+/* paper-forensics · report style
+   单文件报告的内联 CSS 源文件。render_report.py 会把本文件整段塞进 <style>。
+   约束：不引外部字体/图标；所有装饰用 CSS 完成；打印时折叠自动展开。 */
+
+:root {
+  --ink: #1b1a17;
+  --muted: #6b675f;
+  --line: #e3ddd1;
+  --paper: #ffffff;
+  --band: #FBF3E4;          /* 米黄折叠条 */
+  --band-edge: #E6D3AE;
+  --band-bar: #C9A961;
+  --accent: #7a5c22;
+  --alert: #a3231b;
+  --alert-bg: #fdeceb;
+  --mark: #ffe1dd;
+  --ok: #1f6b3a;
+  --warn: #8a5a00;
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  padding: 40px 24px 80px;
+  background: #f6f4ef;
+  color: var(--ink);
+  font: 15px/1.75 "Source Han Serif SC", "Noto Serif SC", "Songti SC", SimSun, serif;
+}
+
+.page { max-width: 920px; margin: 0 auto; background: var(--paper); padding: 48px 56px 64px;
+        border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+
+/* ---------- 页头 ---------- */
+.kicker { font: 12px/1.6 system-ui, sans-serif; letter-spacing: .12em; color: var(--accent);
+          text-transform: uppercase; margin-bottom: 10px; }
+h1 { font-size: 26px; line-height: 1.4; margin: 0 0 20px; font-weight: 700; }
+
+table.meta { width: 100%; border-collapse: collapse; font: 13px/1.7 system-ui, sans-serif; }
+table.meta th { text-align: left; width: 128px; color: var(--muted); font-weight: 500;
+                padding: 4px 12px 4px 0; vertical-align: top; }
+table.meta td { padding: 4px 0; word-break: break-all; }
+
+.banner { margin: 20px 0; padding: 12px 16px; background: var(--alert-bg);
+          border-left: 4px solid var(--alert); color: #6d1611; font: 13px/1.7 system-ui, sans-serif; }
+.banner strong { color: var(--alert); }
+
+/* ---------- 目录 ---------- */
+nav.toc { margin: 32px 0 8px; padding: 18px 22px; background: #faf8f3; border: 1px solid var(--line); }
+nav.toc h2 { font-size: 13px; letter-spacing: .08em; margin: 0 0 10px; color: var(--muted);
+             font-family: system-ui, sans-serif; font-weight: 600; }
+nav.toc ol { margin: 0; padding-left: 20px; font: 13px/1.9 system-ui, sans-serif; }
+nav.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px dotted #bbb; }
+nav.toc a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+nav.toc .sev { font-size: 11px; color: var(--muted); margin-left: 6px; }
+nav.toc ul.toc-sub { list-style: none; margin: 2px 0 6px; padding-left: 18px;
+                     font-size: 12px; line-height: 1.8; }
+nav.toc ul.toc-sub a { color: var(--muted); border-bottom: none; }
+nav.toc ul.toc-sub a:hover { color: var(--accent); }
+
+/* ---------- 分节 ---------- */
+section.chapter { margin: 44px 0 0; }
+section.chapter > h2 { font-size: 19px; margin: 0 0 6px; padding-bottom: 8px;
+                       border-bottom: 1px solid var(--line); }
+.chapter-note { font: 12px/1.7 system-ui, sans-serif; color: var(--muted); margin: 6px 0 18px; }
+.empty { padding: 14px 16px; background: #faf8f3; border: 1px dashed var(--line);
+         font: 13px/1.7 system-ui, sans-serif; color: var(--muted); }
+
+/* ---------- 单条疑点 ---------- */
+article.finding { margin: 28px 0 36px; scroll-margin-top: 20px; }
+article.finding > h3 { font-size: 16px; margin: 0 0 14px; line-height: 1.6; }
+article.finding > h3 .fid { font: 12px/1 system-ui, sans-serif; color: var(--muted);
+                            margin-right: 8px; }
+
+.sev { display: inline-block; font: 11px/1 system-ui, sans-serif; padding: 3px 7px;
+       border-radius: 2px; margin-left: 8px; vertical-align: 2px; border: 1px solid; }
+.sev-critical { color: #fff; background: var(--alert); border-color: var(--alert); }
+.sev-high     { color: var(--alert); background: var(--alert-bg); border-color: #efc9c5; }
+.sev-medium   { color: var(--warn); background: #fdf4e3; border-color: #ecd9b4; }
+.sev-low      { color: var(--muted); background: #f4f2ee; border-color: var(--line); }
+
+/* 存疑标签：假安全感条目专用，必须显眼但不能和严重度混 */
+.flag { display: inline-block; font: 11px/1 system-ui, sans-serif; padding: 3px 7px;
+        margin-left: 8px; vertical-align: 2px; border-radius: 2px;
+        color: #7a3d00; background: #fdf1dc; border: 1px dashed #d9a441; }
+
+/* 人工复查卡片：工具无能力，原图原样交给读者 */
+article.manual { margin: 26px 0 34px; padding: 16px 18px; background: #fffdf8;
+                 border: 1px solid #eadfc8; border-left: 4px solid var(--band-bar); }
+article.manual h3 { font-size: 15px; margin: 0 0 10px; line-height: 1.6; }
+article.manual ol.checklist { margin: 4px 0 0 18px; padding: 0;
+                              font: 13px/1.9 system-ui, sans-serif; }
+article.manual figure.annot { margin: 10px 0 4px; }
+
+.block { margin: 0 0 12px; }
+.block > .label { font: 12px/1.6 system-ui, sans-serif; color: var(--muted); letter-spacing: .04em;
+                  margin-bottom: 4px; }
+
+/* 原文片段：红色下划线，不改原文 */
+blockquote.src { margin: 0; padding: 12px 16px; background: #fcfbf8; border-left: 3px solid var(--line);
+                 font-size: 14px; }
+blockquote.src mark { background: transparent; border-bottom: 2px solid #c0392b; color: inherit;
+                      padding-bottom: 1px; }
+
+/* 表格：异常单元格高亮 */
+table.data { width: 100%; border-collapse: collapse; font: 12.5px/1.6 ui-monospace, Consolas, monospace; }
+table.data th, table.data td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; }
+table.data th { background: #faf8f3; font-weight: 600; font-family: system-ui, sans-serif; }
+table.data td.hit { background: var(--mark); font-weight: 700; }
+
+/* ---------- 图片 + 叠加标注 ---------- */
+figure.annot { margin: 0 0 10px; position: relative; display: inline-block; max-width: 100%; }
+figure.annot img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
+figure.annot svg.overlay { position: absolute; inset: 0; width: 100%; height: 100%;
+                           pointer-events: none; }
+figure.annot.hide-overlay svg.overlay { display: none; }
+.annot-tools { font: 12px/1.6 system-ui, sans-serif; margin: 6px 0 14px; }
+.annot-tools button { font: inherit; padding: 3px 10px; border: 1px solid var(--line);
+                      background: #fff; color: var(--ink); cursor: pointer; border-radius: 2px; }
+.annot-tools button[aria-pressed="true"] { background: var(--band); border-color: var(--band-edge);
+                                           color: var(--accent); }
+figure.annot figcaption { font: 11.5px/1.6 system-ui, sans-serif; color: var(--muted); margin-top: 6px; }
+
+/* ---------- 【实测】米黄套娃折叠 ---------- */
+details.probe { margin: 14px 0 0; background: var(--band); border: 1px solid var(--band-edge);
+                border-left: 4px solid var(--band-bar); border-radius: 2px; }
+details.probe > summary { cursor: pointer; padding: 9px 14px; font: 13px/1.5 system-ui, sans-serif;
+                          font-weight: 600; color: var(--accent); list-style: none; }
+details.probe > summary::-webkit-details-marker { display: none; }
+details.probe > summary::before { content: "▸ "; }
+details.probe[open] > summary::before { content: "▾ "; }
+details.probe .probe-body { padding: 2px 16px 14px; }
+
+details.sub { margin: 8px 0; background: #fffdf8; border: 1px solid var(--band-edge); }
+details.sub > summary { cursor: pointer; padding: 6px 12px; font: 12.5px/1.5 system-ui, sans-serif;
+                        color: var(--ink); }
+details.sub > .sub-body { padding: 6px 12px 12px; }
+
+pre, code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+pre { margin: 0; padding: 10px 12px; background: #f7f5f0; border: 1px solid var(--line);
+      font-size: 12px; line-height: 1.6; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+
+/* ---------- 候选清单 ---------- */
+table.cand { width: 100%; border-collapse: collapse; font: 12.5px/1.6 system-ui, sans-serif; }
+table.cand th, table.cand td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left;
+                               vertical-align: top; }
+table.cand th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+.tag { font: 11px/1 system-ui, sans-serif; padding: 2px 6px; border-radius: 2px;
+       background: #f2efe8; color: var(--muted); }
+
+/* ---------- 汇总图（纯 CSS 条） ---------- */
+.chart { margin: 8px 0 4px; font: 12.5px/1.6 system-ui, sans-serif; }
+.chart .row { display: grid; grid-template-columns: 96px 1fr 40px; gap: 10px; align-items: center;
+              margin: 6px 0; }
+.chart .bar { height: 14px; background: #eee9df; position: relative; }
+.chart .bar > span { position: absolute; inset: 0 auto 0 0; background: var(--band-bar); }
+.chart .bar.s-critical > span { background: var(--alert); }
+.chart .bar.s-high > span { background: #c96a4a; }
+.chart .bar.s-medium > span { background: #d9b25c; }
+.chart .bar.s-low > span { background: #b9b2a4; }
+
+/* ---------- 页脚 ---------- */
+footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line);
+         font: 12px/1.9 system-ui, sans-serif; color: var(--muted); }
+footer .legend { margin-bottom: 10px; }
+footer p { margin: 4px 0; }
+
+/* ---------- 打印 ---------- */
+@media print {
+  body { background: #fff; padding: 0; font-size: 10.5pt; }
+  .page { max-width: none; border: 0; box-shadow: none; padding: 0; }
+  nav.toc { break-inside: avoid; }
+  .annot-tools { display: none; }        /* 打印隐藏交互按钮 */
+  details.probe, details.sub { break-inside: avoid; }
+  a { color: inherit; text-decoration: none; }
+  @page { margin: 16mm 14mm; }
+}

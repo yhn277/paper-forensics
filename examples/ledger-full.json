@@ -1,0 +1,311 @@
+{
+  "schema_version": "1.0",
+  "run": {
+    "run_id": "20261205-2245_nature2024",
+    "mode": "full",
+    "paper": {
+      "title": "Release of a ubiquitin brake activates OsCERK1-triggered immunity in rice",
+      "journal": "Nature",
+      "doi": "10.1038/s41586-024-07418-9",
+      "authors": "（材料未提供完整作者列表）",
+      "published": "2024",
+      "file": "C:/Users/20917/Desktop/Nature2024_OsCERK1-ubiquitin-brake_原文_s41586-024-07418-9.pdf",
+      "pages": 39
+    },
+    "started_at": "2026-12-05T22:45:00+08:00",
+    "finished_at": "2026-12-05T22:10:17+08:00",
+    "operator": "paper-forensics v1.0",
+    "skills_used": [
+      {
+        "name": "integrity-auditor",
+        "version": "working copy",
+        "path": "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools"
+      }
+    ],
+    "env": {
+      "python": "3.13.14",
+      "verdict": "PASS",
+      "blocking_fail": false,
+      "records": 23,
+      "not_ok": [
+        "裸 pip 归属（双 Python 陷阱）",
+        "skill 根目录 submission-audit",
+        "R + statcheck",
+        "已登记缺失"
+      ]
+    },
+    "degraded": [
+      {
+        "capability": "数字轨（num.*）",
+        "reason": "本文未提供 Source Data XLSX，数字轨未执行；尾数扫描链路另用人造数据验证，不写进本报告",
+        "slots": [
+          "num.decimal_signature",
+          "num.unit_scale",
+          "num.duplicate"
+        ]
+      }
+    ]
+  },
+  "counts": {
+    "slots_planned": 6,
+    "slots_run": 4,
+    "slots_skipped": 2,
+    "manual": 4
+  },
+  "candidates": [
+    {
+      "id": "C-001",
+      "slot": "image.geometric",
+      "location": {
+        "figure": "第 5 页图元 p5-000 / p5-004",
+        "panel": null,
+        "page": 5
+      },
+      "note": "NO-DISCRIMINATIVE-POWER：两图 kp=0，ORB 输出 0 matches、无结果行、EXIT=0。方向判断（orient）不可用，已转人工。",
+      "source": "kp_guard",
+      "evidence_level": "L1"
+    },
+    {
+      "id": "C-002",
+      "slot": "image.local_region",
+      "location": {
+        "figure": "第 5 页图 p5-000",
+        "panel": null,
+        "page": 5
+      },
+      "note": "panel_split 在 --min-gutter-px 6 --min-panel-px 50 下只切出 1 个面板（1362×644），未检出白缝。该图无白缝分隔，局部复用无法自动拆分，需人工圈区。",
+      "source": "manual_checklist",
+      "evidence_level": "L1"
+    },
+    {
+      "id": "C-003",
+      "slot": "image.duplicate",
+      "location": {
+        "figure": "第 5 页图元 p5-000 与 p5-004",
+        "panel": null,
+        "page": 5
+      },
+      "note": "FLAT-IMAGE / NO-DISCRIMINATIVE-POWER：两图均为纯白占位图元（std=0.00、灰阶=1、3.5 KB），dHash 与 aHash 距离 0 对平坦图没有信息量。判为出版方占位/蒙版，不作复用结论。",
+      "source": "kp_guard",
+      "evidence_level": "L1"
+    }
+  ],
+  "findings": [],
+  "sections": [
+    {
+      "key": "logic",
+      "title": "逻辑疑点",
+      "finding_ids": [],
+      "empty_note": "本模式为 full，但逻辑轨（引用是否支持结论）属 L1，按规则不进 findings；未做。"
+    },
+    {
+      "key": "image",
+      "title": "图片疑点",
+      "finding_ids": [
+        "F-001"
+      ],
+      "empty_note": "已查：筛图元（1066→20，宽度≥500）、按页抽图、dHash 全比（19 图 / 171 对）、灰区 ORB（0 对落入 16–60）。唯一 dHash=0 的一对是两张纯白占位图（std=0），按 G1.b 判 FLAT-IMAGE，不出结论。未查：条带级、拼接/接缝。"
+    },
+    {
+      "key": "data",
+      "title": "数据疑点",
+      "finding_ids": [],
+      "empty_note": "本文未提供 Source Data XLSX，数字轨未执行。尾数签名与量级脚本已用人造数据单独跑通（decimal_match：sig='34' obs=10 ratio=100.0x FLAG），但人造数据不写进本报告。"
+    },
+    {
+      "key": "other",
+      "title": "其他疑点",
+      "finding_ids": [],
+      "empty_note": "图号存在性未判定（脚本只归集引用），已移入“人工复查”区，附归集表格供自查。"
+    }
+  ],
+  "lint": {
+    "items": [],
+    "verdict": "PASS",
+    "r1_hits": 0
+  },
+  "report": {},
+  "manual_review": [
+    {
+      "id": "M-001",
+      "slot": "image.splice",
+      "location": {
+        "figure": "第 4 页图元 p4-000",
+        "panel": null,
+        "page": 4
+      },
+      "reason": "背景拼接/接缝无覆盖：forensics_tools 没有 ELA、没有噪声残差、没有接缝检测（README.md:62 把 splice-edge 列为“以后再加”）。本工具对这类问题不能给任何定量结论。",
+      "images": [
+        {
+          "path": "C:\\Users\\20917\\AppData\\Local\\Temp\\pf_runs\\s2\\panels\\p4-000.png",
+          "caption": "第 4 页图元 p4-000 原图（1258×379，未标注、未缩放）"
+        }
+      ],
+      "checklist": [
+        "看背景梯度是否在某条竖边突然变化，尤其是条带或细胞轮廓周围",
+        "把对比度拉到最大再看一次（此图只用于观察，不得当作证据图）",
+        "看条带边缘是否过锐、与周围噪声纹理不匹配",
+        "有条件时用 ImageJ 沿疑似接缝拉 Plot Profile，看灰度是否出现台阶"
+      ]
+    },
+    {
+      "id": "M-002",
+      "slot": "figure.citation",
+      "location": {
+        "figure": "全文",
+        "panel": null,
+        "page": null
+      },
+      "reason": "check_figure_refs.py 只归集“正文引用了哪些图号”，不读图注、不判断这些图是否存在。下表是全部归集结果（22 行，未删行）。注意：输入是 pdftotext -layout 的输出，双栏排版会把左右栏粘成一行，已知至少一处粘连（见下表说明），所以本表只能当线索，不能当清单。",
+      "table": {
+        "headers": [
+          "图号",
+          "提及次数",
+          "整图引用",
+          "面板"
+        ],
+        "rows": [
+          [
+            "Fig. 1",
+            "7",
+            "3",
+            "a,b,c,d,e,f,g"
+          ],
+          [
+            "Fig. 2",
+            "7",
+            "1",
+            "a,b,c,d,e,f,g,h"
+          ],
+          [
+            "Fig. 3",
+            "9",
+            "1",
+            "a,b,c,d,e,f"
+          ],
+          [
+            "Fig. 4",
+            "17",
+            "1",
+            "a,b,c,d,e,f,g,h,i"
+          ],
+          [
+            "Fig. 6",
+            "1",
+            "0",
+            "e"
+          ],
+          [
+            "Fig. 7",
+            "3",
+            "0",
+            "a,c"
+          ],
+          [
+            "Fig. 8",
+            "1",
+            "0",
+            "a,b,c,d,e,f,g,h,i,j,k"
+          ],
+          [
+            "Fig. 10",
+            "4",
+            "0",
+            "b,c,d,e,f,i,j"
+          ],
+          [
+            "Fig. 11",
+            "1",
+            "0",
+            "c"
+          ],
+          [
+            "Fig. 12",
+            "2",
+            "0",
+            "a"
+          ],
+          [
+            "Extended Data Fig. 1",
+            "3",
+            "2",
+            "a,b,c,d,e,f,g,h,i,j"
+          ],
+          [
+            "Extended Data Fig. 2",
+            "7",
+            "2",
+            "a,b,c,d,e"
+          ],
+          [
+            "Extended Data Fig. 3",
+            "7",
+            "2",
+            "a,b,c,d,e,f,g"
+          ],
+          [
+            "Extended Data Fig. 4",
+            "7",
+            "2",
+            "a,b,c,d,e,g,i"
+          ],
+          [
+            "Extended Data Fig. 5",
+            "7",
+            "2",
+            "a,b,c,d,e,f"
+          ],
+          [
+            "Extended Data Fig. 6",
+            "3",
+            "2",
+            "a,b,c,d"
+          ],
+          [
+            "Extended Data Fig. 7",
+            "8",
+            "2",
+            "b,c,d,e,f,g"
+          ],
+          [
+            "Extended Data Fig. 8",
+            "2",
+            "1",
+            "l"
+          ],
+          [
+            "Extended Data Fig. 9",
+            "7",
+            "2",
+            "a,b,c,d,e,f,g,h,i"
+          ],
+          [
+            "Extended Data Fig. 10",
+            "9",
+            "2",
+            "a,f,g,h,k,l"
+          ],
+          [
+            "Extended Data Fig. 11",
+            "9",
+            "2",
+            "a,b,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u"
+          ],
+          [
+            "Extended Data Fig. 12",
+            "10",
+            "2",
+            "b,c,d,e,f,g,h"
+          ]
+        ],
+        "caption": "共 22 行：主图 10 行 + Extended Data 12 行，全部来自 check_figure_refs.py 的原始输出（未删行）。主图 5 与 9 不在表中：Fig. 5 的 4 次出现全部在“Extended Data Fig. 5”里；主图 Fig. 9 有一处（第 919 行“Extended Data … Fig. 9i”）是双栏排版被 pdftotext 粘成一行，脚本把它算进了 Extended Data Fig. 9 —— 这一处需人工核图注。"
+      },
+      "checklist": [
+        "翻到每一图的图注，确认该图号在文中确实存在",
+        "核对面板：正文提到 Fig. 4i，图注里是否真有 i 面板",
+        "若发现 Fig. 5 / Fig. 9 在正文被引用但表里没有，先查是不是双栏粘连（本表已知一处），再回原文确认",
+        "若某图号只出现一次且只提一个面板，回原文看是否有笔误"
+      ]
+    }
+  ]
+}

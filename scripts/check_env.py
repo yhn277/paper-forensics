@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""check_env.py — paper-forensics 启动时的六层环境自检。
+
+设计约束
+--------
+1. 本脚本必须在**坏环境**里也能跑起来：只依赖标准库 + 可选 PyYAML。
+   环境全崩时它要能说出"崩在哪一层"，而不是自己也 import 失败。
+2. 每条检查输出五元组 {layer, name, expected, actual, status}，
+   外加 blocking / fix_cmd / blocks_slots。
+3. status ∈ {OK, MISSING, DEGRADED, OPTIONAL_MISSING}
+   - MISSING         缺，且该层要求必须有
+   - DEGRADED        在，但版本/形态不达期望，可降级使用
+   - OPTIONAL_MISSING 可选项没装，不影响主流程
+4. 退出码：0 = 无阻塞；2 = 存在 blocking 失败（不许进入取证流程）。
+   `--json` 时退出码语义不变，只是输出形态变了。
+
+本机三个真实陷阱（写进代码，不写进 README 就算没写）
+----------------------------------------------------
+陷阱 1 · 双 Python
+    `python`  = C:/Users/20917/.workbuddy/binaries/python/versions/3.13.12/python.exe
+                （目录名叫 3.13.12，实际跑 `python -V` 是 3.13.14——2026-12-05 实测。
+                  看目录名判断版本会错，必须读 sys.version_info）
+    `pip`     = E:/miniconda3/Scripts/pip  → 装到 conda，`python` 根本 import 不到。
+    所以本文件所有安装建议一律 `python -m pip`，永不用裸 `pip`。
+    下面的 check_pip_owner() 就是把这个陷阱变成一条可复现的检查。
+
+陷阱 2 · pypi 清华源在这台机器上是坏的
+    裸 `pip install` 走配置里的清华源会报 "no matching distribution"。
+    安装命令必须带兜底 `--index-url https://pypi.org/simple`（见 install_deps.py）。
+
+陷阱 3 · GitHub release 下载被代理阻断（release-assets 502）
+    需要 poppler 时不要走 GitHub release，走 conda-forge：
+        conda install -c conda-forge poppler
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SKILL_ROOT = Path(__file__).resolve().parent.parent
+PATHS_YAML = SKILL_ROOT / "references" / "paths.yaml"
+
+OK = "OK"
+MISSING = "MISSING"
+DEGRADED = "DEGRADED"
+OPTIONAL_MISSING = "OPTIONAL_MISSING"
+
+RECORDS: list[dict] = []
+
+
+def rec(layer, name, expected, actual, status, blocking, fix_cmd="", **extra):
+    """登记一条检查结果。extra 里可放 blocks_slots 等附加信息。"""
+    r = {
+        "layer": layer,
+        "name": name,
+        "expected": expected,
+        "actual": actual,
+        "status": status,
+        "blocking": bool(blocking),
+        "fix_cmd": fix_cmd,
+    }
+    r.update(extra)
+    RECORDS.append(r)
+    return r
+
+
+def run(cmd: list[str], timeout: int = 10) -> tuple[int, str]:
+    """跑一个外部命令，永远不抛异常，只返回 (rc, 合并输出)。"""
+    try:
+        p = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout,
+            encoding="utf-8", errors="replace",
+        )
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except FileNotFoundError:
+        return 127, "not found"
+    except subprocess.TimeoutExpired:
+        return 124, "timeout"
+    except Exception as exc:  # noqa: BLE001 - 自检脚本不允许因异常中断
+        return 1, f"{type(exc).__name__}: {exc}"
+
+
+# ---------------------------------------------------------------- L1 解释器
+def check_l1() -> None:
+    ver = platform.python_version()
+    exe = sys.executable
+    major, minor = sys.version_info[:2]
+    if (major, minor) == (3, 13):
+        status, blocking = OK, False
+    elif (major, minor) >= (3, 10):
+        status, blocking = DEGRADED, False
+    else:
+        status, blocking = MISSING, True
+    rec(
+        "L1", "python 解释器", "3.13.x", f"{ver} @ {exe}", status, blocking,
+        "使用 WorkBuddy 自带解释器：C:/Users/20917/.workbuddy/binaries/python/versions/3.13.12/python.exe",
+        blocks_slots=["*"],
+    )
+    check_pip_owner()
+
+
+def check_pip_owner() -> None:
+    """陷阱 1：裸 pip 与 python -m pip 是否指向同一个 site-packages。"""
+    rc_a, out_a = run([sys.executable, "-m", "pip", "--version"])
+    rc_b, out_b = run(["pip", "--version"])
+    a = out_a.strip().splitlines()[0] if rc_a == 0 and out_a.strip() else "unavailable"
+    b = out_b.strip().splitlines()[0] if rc_b == 0 and out_b.strip() else "unavailable"
+    # 从 "pip X from <path> (python 3.x)" 里抠路径
+    def origin(s: str) -> str:
+        m = re.search(r"from\s+(.+?)\s+\(python", s)
+        return m.group(1).lower() if m else ""
+
+    if rc_b != 0:
+        rec("L1", "裸 pip 归属", "不应存在（或与解释器一致）", b, OK, False,
+            "未安装裸 pip，无冲突", blocks_slots=[])
+        return
+    if origin(a) and origin(b) and origin(a) != origin(b):
+        rec(
+            "L1", "裸 pip 归属（双 Python 陷阱）",
+            "裸 pip 与 python -m pip 同一 site-packages",
+            f"python -m pip → {origin(a)} | pip → {origin(b)}",
+            DEGRADED, False,
+            '一律改用：python -m pip install --index-url https://pypi.org/simple <pkg>',
+            blocks_slots=[],
+            trap="裸 pip 装到 conda，python import 不到",
+        )
+    else:
+        rec("L1", "裸 pip 归属", "同一 site-packages", "一致", OK, False, "", blocks_slots=[])
+
+
+# ------------------------------------------------------- L2 系统二进制 poppler
+POPPLER_BINS = ["pdftotext", "pdfimages", "pdftoppm"]
+
+
+def check_l2() -> None:
+    found, missing = {}, []
+    for b in POPPLER_BINS:
+        p = shutil.which(b)
+        if p:
+            found[b] = p
+        else:
+            missing.append(b)
+
+    version = ""
+    if "pdftotext" in found:
+        _, out = run([found["pdftotext"], "-v"])
+        m = re.search(r"pdftotext version (\d+\.\d+\.\d+)", out)
+        version = m.group(1) if m else ""
+
+    if missing:
+        rec("L2", "poppler 三件套", "pdftotext/pdfimages/pdftoppm 均可执行",
+            f"缺 {', '.join(missing)}", MISSING, True,
+            "conda install -c conda-forge poppler  # 不要走 GitHub release，本机代理 502",
+            blocks_slots=["取料层：全部 text/image slot"])
+        return
+
+    if not version:
+        status = DEGRADED
+        actual = "三个二进制在位；版本号解析失败"
+    else:
+        major = int(version.split(".")[0])
+        status = OK if major >= 25 else DEGRADED
+        actual = f"{version} @ {Path(found['pdftotext']).parent.as_posix()}"
+    rec("L2", "poppler 三件套", ">= 25.0.0", actual, status, status == DEGRADED,
+        "conda install -c conda-forge poppler",
+        blocks_slots=["取料层：全部 text/image slot"])
+
+
+# ------------------------------------------------------------ L3 Python 包
+PKGS = [
+    # (import 名, pip 名, 期望, 是否阻塞, 影响哪些 slot)
+    ("cv2", "opencv-python-headless", "任意 4.x/5.x", True,
+     ["image.duplicate", "image.geometric", "image.local_region"]),
+    ("numpy", "numpy", ">= 1.26", True,
+     ["image.*", "num.*"]),
+    ("PIL", "Pillow", ">= 10", True,
+     ["image.duplicate", "image.local_region", "image.channel_mislabel"]),
+    ("openpyxl", "openpyxl", ">= 3.1", True,
+     ["num.decimal_signature", "num.unit_scale", "table.text_mismatch"]),
+    ("scipy", "scipy", ">= 1.11（可选）", False,
+     ["num.grim_pvalue 的手工复算辅助"]),
+]
+
+
+def check_l3() -> None:
+    for mod, pkg, expect, blocking, slots in PKGS:
+        try:
+            m = importlib.import_module(mod)
+            v = getattr(m, "__version__", "unknown")
+            rec("L3", f"包 {mod}", expect, f"{v}", OK, False, "", blocks_slots=slots)
+        except Exception as exc:  # noqa: BLE001
+            status = MISSING if blocking else OPTIONAL_MISSING
+            rec(
+                "L3", f"包 {mod}", expect, f"import 失败：{type(exc).__name__}",
+                status, blocking,
+                f"python -m pip install --index-url https://pypi.org/simple {pkg}",
+                blocks_slots=slots,
+            )
+
+
+# --------------------------------------------------------- L4 skill 资产在位
+SKILL_ROOTS = [
+    ("integrity-auditor", "IA"),
+    ("research-integrity-auditor", "RIA"),
+    ("geng-academic-fraud-detector", "GENG"),
+    ("fact-checker-skill", "FC"),
+    ("submission-audit", "SA"),
+]
+
+IA_SCRIPTS = [
+    "image_dup.py", "image_dup_orb.py", "panel_split.py", "channel_check.py",
+    "decimal_match.py", "magnitude_consistency.py", "xlsx_aggregate_consistency.py",
+]
+
+
+def load_yaml_min(path: Path) -> dict:
+    """读 paths.yaml。优先 PyYAML；没装则用最小解析器（只认本文件用到的结构）。"""
+    try:
+        import yaml  # type: ignore
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        pass
+    data: dict = {"roots": {}, "assets": []}
+    section = None
+    cur: dict = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if line.startswith("roots:"):
+            section = "roots"
+            continue
+        if line.startswith("assets:"):
+            section = "assets"
+            continue
+        if section == "roots":
+            m = re.match(r"\s{2}(\w+):\s*(.+)$", line)
+            if m:
+                v = m.group(2).strip()
+                data["roots"][m.group(1)] = None if v in ("null", "~") else v.strip('"')
+        elif section == "assets":
+            m = re.match(r"\s{2}- id:\s*(\S+)", line)
+            if m:
+                if cur:
+                    data["assets"].append(cur)
+                cur = {"id": m.group(1)}
+                continue
+            m = re.match(r"\s{4}(path|kind|logical):\s*(.+)$", line)
+            if m:
+                v = m.group(2).strip()
+                cur[m.group(1)] = None if v in ("null", "~") else v.strip('"')
+    if cur:
+        data["assets"].append(cur)
+    return data
+
+
+def check_l4() -> None:
+    roots = None
+    assets: list[dict] = []
+    if PATHS_YAML.exists():
+        y = load_yaml_min(PATHS_YAML)
+        roots = y.get("roots") or {}
+        assets = y.get("assets") or []
+
+    for name, key in SKILL_ROOTS:
+        p = (roots or {}).get(key)
+        if not p:
+            reason = ("paths.yaml 记 roots.SA: null（本机不存在）"
+                      if key in (roots or {}) else "paths.yaml 未登记该 root")
+            rec("L4", f"skill 根目录 {name}", "存在", reason, MISSING, False,
+                f"提供 {name} 的实际路径后写入 references/paths.yaml；拿不到就把对应 slot 改 manual_checklist",
+                blocks_slots=[f"{name} 相关全部 slot"])
+            continue
+        if Path(p).is_dir():
+            rec("L4", f"skill 根目录 {name}", "存在", Path(p).as_posix(), OK, False, "", blocks_slots=[])
+        else:
+            rec("L4", f"skill 根目录 {name}", "存在", f"不存在：{p}", MISSING, False,
+                f"核对 {p}", blocks_slots=[f"{name} 相关全部 slot"])
+
+    ia_root = (roots or {}).get("IA")
+    if ia_root:
+        for s in IA_SCRIPTS:
+            p = Path(ia_root) / "forensics_tools" / s
+            if p.is_file() and p.stat().st_size > 0:
+                rec("L4", f"脚本 {s}", "存在且非空", f"{p.stat().st_size} B", OK, False, "", blocks_slots=[])
+            else:
+                rec("L4", f"脚本 {s}", "存在且非空", "缺失/空文件", MISSING, False,
+                    f"核对 {p.as_posix()}", blocks_slots=["对应 image/num slot"])
+
+    # 期望值统计：让报告能写"7/7 脚本在位，4/5 skill 根在位"
+    script_ok = sum(1 for r in RECORDS if r["layer"] == "L4" and r["name"].startswith("脚本") and r["status"] == OK)
+    root_ok = sum(1 for r in RECORDS if r["layer"] == "L4" and r["name"].startswith("skill 根目录") and r["status"] == OK)
+    rec("L4", "资产总览", "5 root / 7 script",
+        f"{root_ok}/5 root / {script_ok}/7 script", OK if (root_ok == 5 and script_ok == 7) else DEGRADED,
+        False, "", blocks_slots=[])
+
+
+# ------------------------------------------------------------ L5 外部工具 R
+def check_l5() -> None:
+    rscript = shutil.which("Rscript")
+    if not rscript:
+        rec("L5", "R + statcheck", "可选（不强制）", "Rscript 未安装", OPTIONAL_MISSING, False,
+            'Rscript -e \'install.packages("statcheck")\'  # 或 conda install -c conda-forge r-base',
+            blocks_slots=["num.grim_pvalue 的批量模式（单条仍可人工复算）"])
+        return
+    rc, out = run([rscript, "-e", 'cat(as.character(requireNamespace("statcheck", quietly=TRUE)))'], timeout=20)
+    if rc == 0 and "TRUE" in out:
+        rec("L5", "R + statcheck", "可选", "Rscript + statcheck 就位", OK, False, "", blocks_slots=[])
+    else:
+        rec("L5", "R + statcheck", "可选", "Rscript 在，statcheck 不在", OPTIONAL_MISSING, False,
+            'Rscript -e \'install.packages("statcheck", repos="https://cloud.r-project.org")\'',
+            blocks_slots=["num.grim_pvalue 的批量模式"])
+
+
+# --------------------------------------------------------- L6 路径解析实测
+def check_l6() -> None:
+    if not PATHS_YAML.exists():
+        rec("L6", "paths.yaml", "存在", "文件不存在", MISSING, True,
+            "先落 references/paths.yaml", blocks_slots=["全部路由"])
+        return
+    y = load_yaml_min(PATHS_YAML)
+    assets = y.get("assets") or []
+    if not assets:
+        rec("L6", "paths.yaml 解析", ">= 1 条", "0 条（解析失败？）", MISSING, True,
+            "检查缩进或改用 PyYAML", blocks_slots=["全部路由"])
+        return
+
+    bad, declared_missing = [], []
+    for a in assets:
+        aid, p = a.get("id", "?"), a.get("path")
+        if not p:
+            declared_missing.append(aid)
+            continue
+        if not Path(p).is_file():
+            bad.append((aid, p))
+
+    if bad:
+        for aid, p in bad:
+            rec("L6", f"路径 {aid}", "文件存在", f"stat 失败：{p}", MISSING, True,
+                "改 paths.yaml 或恢复资产", blocks_slots=[aid])
+    else:
+        rec("L6", "路径总览", "全部 stat 成功",
+            f"{len(assets) - len(declared_missing)}/{len(assets)} 条在位", OK, False, "",
+            blocks_slots=[])
+
+    if declared_missing:
+        rec("L6", "已登记缺失", "0（或已人工确认）",
+            f"{len(declared_missing)} 条：{', '.join(declared_missing)}",
+            MISSING, False, "补齐资产或把对应 slot 改成 manual_checklist",
+            blocks_slots=declared_missing)
+
+
+# ----------------------------------------------------------------- 输出层
+def dwidth(s: str) -> int:
+    """显示宽度：CJK 全角算 2，其余算 1。表格用它对齐，len() 对不齐。"""
+    import unicodedata
+    return sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in s)
+
+
+def pad(s: str, n: int) -> str:
+    s = str(s)
+    while dwidth(s) > n:
+        s = s[:-1]
+    return s + " " * (n - dwidth(s))
+
+
+def cut(s: str, n: int) -> str:
+    s = str(s)
+    if dwidth(s) <= n:
+        return s
+    out = ""
+    for c in s:
+        if dwidth(out + c) > n - 2:
+            break
+        out += c
+    return out + ".."
+
+
+def print_table() -> None:
+    cols = [("层", 4), ("检查项", 30), ("期望", 24), ("实际", 40), ("状态", 17), ("阻塞", 5)]
+    hdr = " ".join(pad(c, w) for c, w in cols)
+    print(hdr)
+    print("-" * dwidth(hdr))
+    for r in RECORDS:
+        vals = [r["layer"], r["name"], r["expected"], r["actual"], r["status"], str(r["blocking"])]
+        print(" ".join(pad(cut(v, w), w) for v, (_, w) in zip(vals, cols)))
+    print()
+    counts: dict[str, int] = {}
+    for r in RECORDS:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    print("汇总：" + "  ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+
+    hard, soft = [], []
+    for r in RECORDS:
+        if r["status"] in (MISSING, DEGRADED) and r.get("blocks_slots"):
+            (hard if r["blocking"] else soft).extend(r["blocks_slots"])
+    if hard:
+        print("本次阻断（须先修）：" + "；".join(sorted(set(hard))))
+    if soft:
+        print("本次降级（不阻断整体）：" + "；".join(sorted(set(soft))))
+    print()
+    if any(r["blocking"] and r["status"] in (MISSING, DEGRADED) for r in RECORDS):
+        print("判定：FAIL —— 存在阻塞项，不许进入取证流程。")
+    else:
+        print("判定：PASS —— 可进入取证流程；降级项须写进报告顶部横幅。")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="paper-forensics 六层环境自检")
+    ap.add_argument("--json", action="store_true", help="输出 JSON（给 ledger 用）")
+    ap.add_argument("--out", help="把 JSON 快照写到指定文件（报告环境段直接引用）")
+    args = ap.parse_args()
+
+    try:  # Windows 控制台默认 cp936，输出 UTF-8 才不炸
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+    check_l1()
+    check_l2()
+    check_l3()
+    check_l4()
+    check_l5()
+    check_l6()
+
+    blocking_fail = any(r["blocking"] and r["status"] in (MISSING, DEGRADED) for r in RECORDS)
+    payload = {
+        "checked_at": __import__("datetime").datetime.now().astimezone().isoformat(timespec="seconds"),
+        "python": platform.python_version(),
+        "skill_root": SKILL_ROOT.as_posix(),
+        "paths_yaml": PATHS_YAML.as_posix(),
+        "records": RECORDS,
+        "blocking_fail": blocking_fail,
+        "verdict": "FAIL" if blocking_fail else "PASS",
+    }
+
+    if args.out:
+        Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print_table()
+        if args.out:
+            print(f"\nJSON 快照已写入：{Path(args.out).as_posix()}")
+
+    return 2 if blocking_fail else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

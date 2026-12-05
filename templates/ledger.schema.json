@@ -1,0 +1,251 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "paper-forensics ledger",
+  "type": "object",
+  "required": ["schema_version", "run", "candidates", "findings", "lint"],
+  "additionalProperties": true,
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "run": {
+      "type": "object",
+      "required": ["run_id", "mode", "paper", "started_at", "env"],
+      "properties": {
+        "run_id": {"type": "string", "pattern": "^[0-9]{8}-[0-9]{4}_[A-Za-z0-9._-]+$"},
+        "mode": {"enum": ["quick", "full", "defense"]},
+        "paper": {
+          "type": "object",
+          "required": ["title"],
+          "properties": {
+            "title": {"type": "string"},
+            "journal": {"type": ["string", "null"]},
+            "doi": {"type": ["string", "null"]},
+            "authors": {"type": ["string", "null"]},
+            "published": {"type": ["string", "null"]},
+            "file": {"type": ["string", "null"]},
+            "pages": {"type": ["integer", "null"]}
+          }
+        },
+        "started_at": {"type": "string"},
+        "finished_at": {"type": ["string", "null"]},
+        "operator": {"type": "string"},
+        "skills_used": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": {"type": "string"},
+              "version": {"type": ["string", "null"]},
+              "path": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "env": {"type": "object", "description": "check_env.py 的 JSON 快照（records/verdict）"},
+        "degraded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["capability", "reason"],
+            "properties": {
+              "capability": {"type": "string"},
+              "reason": {"type": "string"},
+              "slots": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "slots_planned": {"type": "integer"},
+        "slots_run": {"type": "integer"},
+        "slots_skipped": {"type": "integer"},
+        "manual": {"type": "integer"}
+      }
+    },
+    "candidates": {
+      "type": "array",
+      "description": "L1 / L1ᵖ / manual_checklist 产出。禁止出现分值。",
+      "items": {
+        "type": "object",
+        "required": ["id", "slot", "note", "source", "evidence_level"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^C-[0-9]{3}$"},
+          "slot": {"type": "string"},
+          "location": {"type": "object"},
+          "note": {"type": "string"},
+          "source": {"type": "string", "description": "pre.image_candidates | manual_checklist | kp_guard | MISSING_ASSET"},
+          "evidence_level": {"enum": ["L0", "L1", "L1p"]}
+        }
+      }
+    },
+    "manual_review": {
+      "type": "array",
+      "description": "工具无能力的项目：不写结论，把原图/原数据放进报告，交读者自查。",
+      "items": {
+        "type": "object",
+        "required": ["id", "slot", "reason", "checklist"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^M-[0-9]{3}$"},
+          "slot": {"type": "string"},
+          "location": {"type": "object"},
+          "reason": {"type": "string", "description": "为什么本工具给不出证据"},
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["path"],
+              "properties": {
+                "path": {"type": "string"},
+                "caption": {"type": ["string", "null"]}
+              }
+            }
+          },
+          "table": {
+            "type": "object",
+            "properties": {
+              "headers": {"type": "array", "items": {"type": "string"}},
+              "rows": {"type": "array", "items": {"type": "array"}},
+              "caption": {"type": ["string", "null"]}
+            }
+          },
+          "checklist": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "flag": {"const": "存疑，需人工判断"}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id", "slot", "location", "evidence", "quant", "severity",
+          "evidence_level", "claim", "status", "skill",
+          "what_it_did", "why_suspicious", "defense"
+        ],
+        "properties": {
+          "id": {"type": "string", "pattern": "^F-[0-9]{3}$"},
+          "slot": {"type": "string"},
+          "location": {
+            "type": "object",
+            "required": ["figure"],
+            "properties": {
+              "figure": {"type": "string"},
+              "panel": {"type": ["string", "null"]},
+              "page": {"type": ["integer", "null"]},
+              "cell": {"type": ["string", "null"]}
+            }
+          },
+          "evidence": {"type": "object", "description": "原始数值，字段随 slot 变化；image.* 必含 kp"},
+          "quant": {
+            "type": "array",
+            "minItems": 1,
+            "description": "定量证据：每一项必须是 数值 + 阈值，不许形容词",
+            "items": {
+              "type": "object",
+              "required": ["name", "value", "threshold"],
+              "properties": {
+                "name": {"type": "string"},
+                "value": {"type": ["number", "string"]},
+                "threshold": {"type": "string"},
+                "unit": {"type": ["string", "null"]}
+              }
+            }
+          },
+          "severity": {"enum": ["low", "medium", "high", "critical"]},
+          "evidence_level": {"enum": ["L2", "L3"]},
+          "claim": {"type": "string"},
+          "status": {"enum": ["疑似", "确认"]},
+          "human_judgement_required": {
+            "type": "boolean",
+            "description": "假安全感场景：kp<150 / kp_status / 工具已知漏检特性 → 标题旁必须挂（存疑，需人工判断）"
+          },
+          "upgrade_basis": {"enum": ["repeat_source", "author_admitted", "raw_metadata", null]},
+          "upgrade_evidence": {"type": ["string", "null"]},
+          "skill": {
+            "type": "object",
+            "required": ["name", "tool", "path_id"],
+            "properties": {
+              "name": {"type": "string"},
+              "tool": {"type": "string"},
+              "path_id": {"type": "string"},
+              "kind": {"enum": ["skill", "python", "manual_recipe", "external"]},
+              "invocation": {"enum": ["script", "manual_run", "manual_recipe"]},
+              "command": {"type": ["string", "null"]}
+            }
+          },
+          "what_it_did": {"type": "string", "description": "一句话：用了什么能力、分析了什么、得出什么结论"},
+          "why_suspicious": {"type": "string", "description": "哪条证据触发、阈值多少"},
+          "details": {
+            "type": "object",
+            "properties": {
+              "params": {"type": "object"},
+              "raw_output": {"type": "string"},
+              "compare_image": {"type": ["string", "null"]},
+              "kp_note": {"type": ["string", "null"]}
+            }
+          },
+          "defense": {
+            "type": "object",
+            "required": ["expected_rebuttal", "hold_with", "cannot_answer"],
+            "properties": {
+              "expected_rebuttal": {"type": "string"},
+              "hold_with": {"type": "string"},
+              "cannot_answer": {"type": "string"}
+            }
+          },
+          "images": {
+            "type": "object",
+            "properties": {
+              "original": {"type": ["string", "null"]},
+              "annotated": {"type": ["string", "null"], "description": "必须为 null；标注走 annotations 叠加层"},
+              "sha256": {"type": ["string", "null"]},
+              "width": {"type": ["integer", "null"]},
+              "height": {"type": ["integer", "null"]}
+            }
+          },
+          "annotations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type"],
+              "properties": {
+                "type": {"enum": ["box", "circle", "arrow", "label"]},
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "w": {"type": "number"}, "h": {"type": "number"},
+                "x1": {"type": "number"}, "y1": {"type": "number"},
+                "x2": {"type": "number"}, "y2": {"type": "number"},
+                "label": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "title"],
+        "properties": {
+          "key": {"enum": ["logic", "image", "data", "other"]},
+          "title": {"type": "string"},
+          "finding_ids": {"type": "array", "items": {"type": "string"}},
+          "empty_note": {"type": ["string", "null"], "description": "无 finding 时写'无'+检查范围"}
+        }
+      }
+    },
+    "lint": {
+      "type": "object",
+      "required": ["items", "verdict"],
+      "properties": {
+        "ran_at": {"type": "string"},
+        "items": {"type": "array", "items": {"type": "object"}},
+        "r1_hits": {"type": "integer"},
+        "verdict": {"enum": ["PASS", "FAIL"]}
+      }
+    },
+    "report": {"type": "object"}
+  }
+}

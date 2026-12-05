@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "paper-forensics handoff",
+  "description": "一次运行结束后交给下游（人 / 另一个 skill / 编辑部）的最小交接包。核心是：做了什么、没做什么、下一步要什么。",
+  "type": "object",
+  "required": ["run_id", "mode", "paper", "checked", "not_checked", "degraded", "next_actions", "artifacts"],
+  "properties": {
+    "run_id": {"type": "string"},
+    "mode": {"enum": ["quick", "full", "defense"]},
+    "paper": {
+      "type": "object",
+      "required": ["title"],
+      "properties": {
+        "title": {"type": "string"},
+        "doi": {"type": ["string", "null"]},
+        "journal": {"type": ["string", "null"]}
+      }
+    },
+    "checked": {
+      "type": "array",
+      "description": "真的跑过、且有产出的 slot",
+      "items": {
+        "type": "object",
+        "required": ["slot", "route", "result"],
+        "properties": {
+          "slot": {"type": "string"},
+          "route": {"type": "string"},
+          "result": {"enum": ["no_hit", "candidate", "finding", "manual_done"]},
+          "evidence_level": {"enum": ["L1", "L2", "L3", null]},
+          "output": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "not_checked": {
+      "type": "array",
+      "description": "**这份清单比 checked 更重要**：读者据此判断'没查到'与'查了没问题'",
+      "items": {
+        "type": "object",
+        "required": ["slot", "reason"],
+        "properties": {
+          "slot": {"type": "string"},
+          "reason": {"enum": ["no_capability", "missing_asset", "missing_input", "out_of_mode", "user_skipped"]},
+          "detail": {"type": "string"}
+        }
+      }
+    },
+    "degraded": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["capability", "reason"],
+        "properties": {
+          "capability": {"type": "string"},
+          "reason": {"type": "string"},
+          "report_banner": {"type": "boolean"}
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "findings": {"type": "integer"},
+        "candidates": {"type": "integer"},
+        "by_severity": {"type": "object"}
+      }
+    },
+    "next_actions": {
+      "type": "array",
+      "description": "每条必须可验证：谁、做什么、达到什么算完成",
+      "items": {
+        "type": "object",
+        "required": ["owner", "action", "done_when"],
+        "properties": {
+          "owner": {"type": "string"},
+          "action": {"type": "string"},
+          "done_when": {"type": "string"},
+          "blocks_finding": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "properties": {
+        "ledger": {"type": "string"},
+        "report_full": {"type": ["string", "null"]},
+        "report_lite": {"type": ["string", "null"]},
+        "issue_card": {"type": ["string", "null"]},
+        "env_snapshot": {"type": ["string", "null"]},
+        "install_log": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

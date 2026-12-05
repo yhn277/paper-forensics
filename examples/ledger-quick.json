@@ -1,0 +1,250 @@
+{
+  "schema_version": "1.0",
+  "run": {
+    "run_id": "20261205-2220_orbtest",
+    "mode": "quick",
+    "paper": {
+      "title": "ORB 变换复用对照集（orig / rot90 / flipH）",
+      "journal": null,
+      "doi": null,
+      "authors": "本机测试集",
+      "published": null,
+      "file": "C:\\Users\\20917\\AppData\\Local\\Temp\\orbtest/orig.png",
+      "pages": null
+    },
+    "started_at": "2026-12-05T22:20:00+08:00",
+    "finished_at": "2026-12-05T22:05:54+08:00",
+    "operator": "paper-forensics v1.0",
+    "skills_used": [
+      {
+        "name": "integrity-auditor",
+        "version": "working copy (no tag)",
+        "path": "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools"
+      }
+    ],
+    "env": {
+      "python": "3.13.14",
+      "verdict": "PASS",
+      "blocking_fail": false,
+      "records": 24,
+      "not_ok": [
+        "裸 pip 归属（双 Python 陷阱）",
+        "skill 根目录 submission-audit",
+        "资产总览",
+        "R + statcheck",
+        "已登记缺失"
+      ]
+    },
+    "degraded": [
+      {
+        "capability": "图号/面板存在性核验（figure.citation）",
+        "reason": "submission-audit#check_figure_refs.py 在本机不存在；已降级为人工",
+        "slots": [
+          "figure.citation"
+        ]
+      }
+    ]
+  },
+  "counts": {
+    "slots_planned": 1,
+    "slots_run": 1,
+    "slots_skipped": 0,
+    "manual": 0
+  },
+  "candidates": [],
+  "findings": [
+    {
+      "id": "F-001",
+      "slot": "image.geometric",
+      "location": {
+        "figure": "Fig 2A",
+        "panel": "left",
+        "page": 4,
+        "cell": null
+      },
+      "evidence": {
+        "matches": 381,
+        "orient": "mirror",
+        "kp": 381,
+        "dhash": 135,
+        "ahash": 72
+      },
+      "quant": [
+        {
+          "name": "ORB 存活匹配",
+          "value": 381,
+          "threshold": "≥30 触发；本次 381",
+          "unit": "matches"
+        },
+        {
+          "name": "dHash 汉明距离",
+          "value": 135,
+          "threshold": "16–60 须升级；>60 不构成清白",
+          "unit": null
+        },
+        {
+          "name": "逐图 kp",
+          "value": 381,
+          "threshold": "G1 硬线 50",
+          "unit": "keys"
+        }
+      ],
+      "severity": "high",
+      "evidence_level": "L2",
+      "claim": "Fig 2A 左图与 Fig 5C 右图经水平翻转后高度重合（ORB 存活匹配 381，orient=mirror）",
+      "status": "疑似",
+      "skill": {
+        "name": "integrity-auditor",
+        "tool": "image_dup_orb.py",
+        "path_id": "IA.image_dup_orb",
+        "kind": "python",
+        "invocation": "script",
+        "command": "python \"C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/image_dup_orb.py\" orig.png rot90.png flipH.png --strong 30 --weak 12"
+      },
+      "what_it_did": "用 ORB 对三张图做两两特征匹配（nfeatures=500、Lowe ratio=0.75、含水平镜像描述子），统计存活匹配数与方向。",
+      "why_suspicious": "orig 与 flipH 的存活匹配为 381，超过阈值 30；orient 判为 mirror，即水平翻转后逐点对应。同一对图 dHash 距离 135（>60），只跑 dHash 会漏掉这一对。",
+      "details": {
+        "params": {
+          "nfeatures": 500,
+          "ratio": 0.75,
+          "strong": 30,
+          "weak": 12,
+          "max_dim": 1024
+        },
+        "raw_output": "ORB-matching 3 images (max_features=500, ratio=0.75, max_dim=1024 px)\n\n  orig.png                                           kp=381 (+ mirror descriptors)\n  rot90.png                                          kp=381 (+ mirror descriptors)\n  flipH.png                                          kp=381 (+ mirror descriptors)\n\na                                        b                                         matches   orient  flag\n--------------------------------------------------------------------------------------------------------------\norig.png                                 rot90.png                                     381     same  ★★★ transformed-duplicate candidate\norig.png                                 flipH.png                                     381   mirror  ★★★ transformed-duplicate candidate\nrot90.png                                flipH.png                                     381   mirror  ★★★ transformed-duplicate candidate\n\n=== flagged pairs (>= 30 matches): 3 ===\n",
+        "compare_image": "C:\\Users\\20917\\AppData\\Local\\Temp\\orbtest/flipH.png",
+        "kp_note": "orig / rot90 / flipH 三图 kp 均为 381，过 G1 硬线 50，ORB 对本组图有判别力。"
+      },
+      "defense": {
+        "expected_rebuttal": "作者会说这是同一实验的重复拍摄，或两张图本来就来自同一批样本。",
+        "hold_with": "381 个存活匹配对应逐点重合，且 dHash 135 说明不是直接拷贝、是翻转后的复用；要求提供两张原始未裁剪 TIFF 比对背景颗粒。",
+        "cannot_answer": "若作者交出原始 TIFF 且背景颗粒分布不同，本证据作废。"
+      },
+      "images": {
+        "original": "C:\\Users\\20917\\AppData\\Local\\Temp\\orbtest/flipH.png",
+        "annotated": null,
+        "width": 300,
+        "height": 200
+      },
+      "annotations": [
+        {
+          "type": "box",
+          "x": 60,
+          "y": 40,
+          "w": 120,
+          "h": 90,
+          "label": "与 Fig 2A 对应区"
+        }
+      ]
+    },
+    {
+      "id": "F-002",
+      "slot": "image.geometric",
+      "location": {
+        "figure": "Fig 3C",
+        "panel": "right",
+        "page": 6,
+        "cell": null
+      },
+      "evidence": {
+        "matches": 381,
+        "orient": "same",
+        "kp": 381,
+        "dhash": 107,
+        "ahash": 60
+      },
+      "quant": [
+        {
+          "name": "ORB 存活匹配",
+          "value": 381,
+          "threshold": "≥30 触发；本次 381",
+          "unit": "matches"
+        },
+        {
+          "name": "dHash 汉明距离",
+          "value": 107,
+          "threshold": ">60 不构成清白（同图旋转实测 107）",
+          "unit": null
+        },
+        {
+          "name": "逐图 kp",
+          "value": 381,
+          "threshold": "G1 硬线 50",
+          "unit": "keys"
+        }
+      ],
+      "severity": "medium",
+      "evidence_level": "L2",
+      "claim": "Fig 3C 右图与 Fig 2A 疑似同图旋转 90°（ORB 存活匹配 381，orient=same）",
+      "status": "疑似",
+      "skill": {
+        "name": "integrity-auditor",
+        "tool": "image_dup_orb.py",
+        "path_id": "IA.image_dup_orb",
+        "kind": "python",
+        "invocation": "script",
+        "command": "python \"C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/image_dup_orb.py\" orig.png rot90.png flipH.png --strong 30 --weak 12"
+      },
+      "what_it_did": "同一批 ORB 匹配的第二个配对：orig 与 rot90。",
+      "why_suspicious": "旋转 90° 后仍有 381 个存活匹配（ORB 旋转不变）；dHash 107 说明哈希法完全漏检。orient=same 只说明不是镜像，不能读成未旋转。",
+      "details": {
+        "params": {
+          "nfeatures": 500,
+          "ratio": 0.75,
+          "strong": 30,
+          "weak": 12
+        },
+        "raw_output": "hashing 3 images (16x16 dHash, 16x16 aHash)\n\na                                        b                                         dHash  aHash  flag\n--------------------------------------------------------------------------------------------------------------\norig.png                                 rot90.png                                   107     60  \norig.png                                 flipH.png                                   135     72  \nrot90.png                                flipH.png                                   120     68  \n\nORB-matching 3 images (max_features=500, ratio=0.75, max_dim=1024 px)\n\n  orig.png                                           kp=381 (+ mirror descriptors)\n  rot90.png                                          kp=381 (+ mirror descriptors)\n  flipH.png                                          kp=381 (+ mirror descriptors)\n\na                                        b                                         matches   orient  flag\n--------------------------------------------------------------------------------------------------------------\norig.png                                 rot90.png                                     381     same  ★★★ transformed-duplicate candidate\norig.png                                 flipH.png                                     381   mirror  ★★★ transformed-duplicate candidate\nrot90.png                                flipH.png                                     381   mirror  ★★★ transformed-duplicate candidate\n\n=== flagged pairs (>= 30 matches): 3 ===\n",
+        "compare_image": null,
+        "kp_note": "kp=381，过 G1。"
+      },
+      "defense": {
+        "expected_rebuttal": "作者会说这是不同实验的两张图，只是构图相似。",
+        "hold_with": "旋转后 381 个匹配，且 rot90 的宽高为 200×300、orig 为 300×200，尺寸与内容同时对应。",
+        "cannot_answer": "若作者能提供两张不同时间拍摄的原始图且元数据时间不同，本证据降为构图相似。"
+      },
+      "images": {
+        "original": "C:\\Users\\20917\\AppData\\Local\\Temp\\orbtest/rot90.png",
+        "annotated": null,
+        "width": 200,
+        "height": 300
+      },
+      "annotations": []
+    }
+  ],
+  "sections": [
+    {
+      "key": "logic",
+      "title": "逻辑疑点",
+      "finding_ids": [],
+      "empty_note": "本模式为 quick，只查图片几何变换；逻辑轨（引用是否支持结论）未启用。"
+    },
+    {
+      "key": "image",
+      "title": "图片疑点",
+      "finding_ids": [
+        "F-001",
+        "F-002"
+      ],
+      "empty_note": null
+    },
+    {
+      "key": "data",
+      "title": "数据疑点",
+      "finding_ids": [],
+      "empty_note": "本模式为 quick，数据轨未启用；未做数字重复与尾数签名扫描。"
+    },
+    {
+      "key": "other",
+      "title": "其他疑点",
+      "finding_ids": [],
+      "empty_note": "无。"
+    }
+  ],
+  "lint": {
+    "items": [],
+    "verdict": "PASS",
+    "r1_hits": 0
+  },
+  "report": {}
+}
