@@ -87,7 +87,7 @@ python scripts/render_report.py --ledger runs/<id>/ledger.json --out-dir runs/<i
 - **候选清单**：L1 线索单独列，标题写"不构成疑点"，不计入统计。
 - **单文件、无外链、可离线、可打印**；图片标注是叠加层，原图字节不动。
 
-示例报告见 `docs/demo/quick-report.html`（样例：ORB 变换复用，381 matches / orient=mirror）。
+示例报告见 `docs/quick-report.html`（样例：ORB 变换复用，381 matches / orient=mirror）。
 
 ## 目录
 
