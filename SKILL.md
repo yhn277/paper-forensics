@@ -1,7 +1,11 @@
 ---
 name: paper-forensics
 version: 1.0.0
-description: 论文打假取证总则。给一篇已发表论文，按 slot 路由调度 integrity-auditor 等 skill 的取证脚本，产出带定量证据的 HTML 质疑材料。三种模式：quick 单点质疑 / full 全文体检 / defense 应诉自证。只调度，不执行；不自己比对图片、不自己算 p 值。
+display_name: "论文打假取证"
+display_name_en: "Paper Forensics"
+description_zh: "给一篇已发表论文做发表后质疑：按 14 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
+description_en: "Post-publication paper scrutiny: dispatch existing audit scripts across 14 forensic slots, then render a self-contained HTML report with quantitative evidence. Modes are quick, full and defense."
+description: "论文打假取证总则。给一篇已发表论文，按 slot 路由调度 integrity-auditor 等 skill 的取证脚本，产出带定量证据的 HTML 质疑材料。三种模式：quick 单点质疑 / full 全文体检 / defense 应诉自证。只调度，不执行；不自己比对图片、不自己算 p 值。"
 ---
 
 # paper-forensics · 打假取证总则
