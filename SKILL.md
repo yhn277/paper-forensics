@@ -24,6 +24,8 @@ description: "论文打假取证总则。给一篇已发表论文，按 slot 路
 ## 二、启动顺序（不可跳步）
 
 ```
+0. 依赖没齐先补：python scripts/fetch_deps.py --yes
+   （五个取证 skill 不在本仓库里；默认 dry-run，先看计划）
 1. python scripts/check_env.py --out <run_dir>/env.json
    → 退出码 2 = 有阻塞项，停。不许"先跑起来再说"。
 2. 读 references/routing.yaml（只读它，不要把 references/ 全塞进上下文）
@@ -78,7 +80,9 @@ quick / defense 不自动装环境。
 | 文件 | 作用 | 什么时候读 |
 |---|---|---|
 | `references/routing.yaml` | 15 条 route + 三模式流水线 + 常量 | **每次必读** |
-| `references/paths.yaml` | asset id → 真路径；`exists:false` 是已核实的缺失 | 解析路径时 |
+| `references/paths.yaml` | asset id → 相对布局；根目录由 env/搜索解析 | 解析路径时 |
+| `scripts/fetch_deps.py` | 拉取五个依赖 skill（默认 dry-run） | 首次安装 / 依赖缺失 |
+| `scripts/setup_paths.py` | 生成/删除 `paths.local.yaml` | 依赖不在默认搜索路径时 |
 | `references/gates.md` | 四条门禁的可执行判定 | 跑 image.* 前 |
 | `references/evidence-grading.md` | L0–L3 / 疑似与确认 / defense 三段 | 写 finding 前 |
 | `references/gaps.md` | 三处硬缺口的人工清单与话术边界 | 遇到条带/拼接/流式时 |
