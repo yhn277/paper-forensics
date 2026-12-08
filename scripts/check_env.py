@@ -17,7 +17,7 @@
 本机三个真实陷阱（写进代码，不写进 README 就算没写）
 ----------------------------------------------------
 陷阱 1 · 双 Python
-    `python`  = C:/Users/20917/.workbuddy/binaries/python/versions/3.13.12/python.exe
+    `python`  = ~/.workbuddy/binaries/python/versions/3.13.12/python.exe
                 （目录名叫 3.13.12，实际跑 `python -V` 是 3.13.14——2026-12-05 实测。
                   看目录名判断版本会错，必须读 sys.version_info）
     `pip`     = E:/miniconda3/Scripts/pip  → 装到 conda，`python` 根本 import 不到。
@@ -102,7 +102,7 @@ def check_l1() -> None:
         status, blocking = MISSING, True
     rec(
         "L1", "python 解释器", "3.13.x", f"{ver} @ {exe}", status, blocking,
-        "使用 WorkBuddy 自带解释器：C:/Users/20917/.workbuddy/binaries/python/versions/3.13.12/python.exe",
+        "使用 WorkBuddy 自带解释器：~/.workbuddy/binaries/python/versions/3.13.12/python.exe",
         blocks_slots=["*"],
     )
     check_pip_owner()

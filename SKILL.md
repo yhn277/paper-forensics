@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.0.0
+version: 1.1.0
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给一篇已发表论文做发表后质疑：按 14 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
@@ -31,7 +31,8 @@ description: "论文打假取证总则。给一篇已发表论文，按 slot 路
 2. 读 references/routing.yaml（只读它，不要把 references/ 全塞进上下文）
 3. 定模式（quick / full / defense），只走 pipelines.<mode> 里的步骤
 4. 每条 route 执行前，按 paths.yaml 把 asset id 解析成真路径；stat 不到 → 标 MISSING，不许猜
-5. 出 ledger.json → python scripts/render_report.py --ledger ... --out-dir ...
+5. **取图**：一律 `pdftoppm -r 300` 整页渲染 + 按图区裁切，**不许 `pdfimages` 裸抽**（图内坐标轴/标注是矢量文字）；页→图映射用 `pdftotext -bbox` 的 page 属性，**不用 `\f` 切页**（off-by-one，实测返工 6 min；见 `routing.yaml:page_mapping`）
+6. 出 ledger.json（**必须显式写 `findings: []`** 与逐 slot 的 `slot_status[]`）→ python scripts/render_report.py --ledger ... --out-dir ...
 ```
 
 环境缺失时：`python scripts/install_deps.py`（**默认 dry-run**）→ 给人看计划 → 只有 `full` 模式可加 `--yes`。
@@ -50,10 +51,12 @@ quick / defense 不自动装环境。
 
 ## 四、四条硬门禁（不可协商，详见 references/gates.md）
 
-1. **判别力守卫**：`image.*` 每次执行先查两样——逐图 `kp`（管 ORB）与灰度 `std`/灰阶数（管 dHash）。
-   `kp < 50` → ORB 结果作废；`std < 3` 或灰阶 < 5 → **dHash 结果也作废**（空白图 dHash 恒为 0，
-   会把纯白占位图判成“强复用”）。两种情况都标 `NO-DISCRIMINATIVE-POWER` 转人工；
-   若另有独立证据，须标 `kp_status` 且不得出现被废工具的输出。
+1. **判别力守卫（四道）**：`image.*` 每次执行先查四样，任一不过 → **对应工具的结论作废**，条目进 `candidates[]`：
+   - **G1.a 纹理**：逐图 `kp ≥ 50`，否则 ORB 结果作废（低纹理图会静默给 0 matches）；
+   - **G1.b 平坦度**：灰度 `std ≥ 3` 且灰阶 ≥ 5，否则 **dHash 结果也作废**（空白图 dHash 恒为 0）；
+   - **G1.c 同源相邻切片**：同父图且坐标相邻、或长宽比 > 8 → `SAME-SOURCE-ADJACENT`，**不进 G2 的 ORB 队列**（连续热图/幼苗行被纵切后必然高匹配）；
+   - **G1.d 适用域 / kp 饱和**：`kp ≥ max_features` → `KP-SATURATED`（整图级 ORB 43% 假阳性）；非荧光面板 → `OUT-OF-DOMAIN`（channel_check 只在荧光显微图上校准）。
+   若另有独立证据，须标 `kp_status`/`guard_status` 且不得出现被废工具的输出。
 2. **灰区升级**：dHash 落 `16–60` 必须自动触发 ORB，不许停在 dHash；`>60` 也不等于清白（同图旋转实测 107）。
 3. **双数组隔离**：`candidates[]`（L1/候选）与 `findings[]`（L2+，必带定量证据）物理分离。
    **L1 出现在 findings = 本次输出无效。**
@@ -73,16 +76,19 @@ quick / defense 不自动装环境。
 - **只解析，不计算。** 脚本输出 `matches=381`，就写 381；不要"四舍五入"或"综合判断"。
 - **命令必须落在 ledger 里**，否则别人无法复现。
 - **退出码不是结论。** `image_dup.py` 恒返回 0；`image_dup_orb.py` 有 flag 才返回 1。只读 stdout。
+  要在无头队列里拿稳定作业状态，用 `python scripts/run_tool.py`（解析 stdout → JSON → 稳定退出码；
+  `orb-batch --resume` 支持断点续跑，避开 120 s 超时）。
 - `primary: null` 的 route 一律 `manual_checklist`，产出进 `candidates[]`（除非补齐 L2 配方证据）。
 
 ## 六、文件地图
 
 | 文件 | 作用 | 什么时候读 |
 |---|---|---|
-| `references/routing.yaml` | 15 条 route + 三模式流水线 + 常量 | **每次必读** |
+| `references/routing.yaml` | 15 条 route + 三模式流水线 + 常量 + `guardrails` / `page_mapping` / `ledger_contract` | **每次必读** |
 | `references/paths.yaml` | asset id → 相对布局；根目录由 env/搜索解析 | 解析路径时 |
 | `scripts/fetch_deps.py` | 拉取五个依赖 skill（默认 dry-run） | 首次安装 / 依赖缺失 |
 | `scripts/setup_paths.py` | 生成/删除 `paths.local.yaml` | 依赖不在默认搜索路径时 |
+| `scripts/run_tool.py` | stdout 解析 / 稳定退出码 / G1.c 相邻过滤 / G1.d 饱和与适用域 / ORB 批量断点续跑 | 调度外部脚本时 |
 | `references/gates.md` | 四条门禁的可执行判定 | 跑 image.* 前 |
 | `references/evidence-grading.md` | L0–L3 / 疑似与确认 / defense 三段 | 写 finding 前 |
 | `references/gaps.md` | 三处硬缺口的人工清单与话术边界 | 遇到条带/拼接/流式时 |
@@ -100,7 +106,7 @@ quick / defense 不自动装环境。
 python scripts/render_report.py --ledger <run_dir>/ledger.json --out-dir <run_dir>
 ```
 
-- 先 lint 后渲染：lint 有 FAIL → **不写文件**，退出码 2。10 条检查见 `redlines.md`。
+- 先校验 schema 必填、再 lint、后渲染：缺 `findings` / `candidates` 等必填键，或 11 条 lint 有 FAIL → **不写文件**，退出码 2。检查见 `redlines.md` B/D 两节。
 - 产出 `report-full.html` + `report-lite.html`（单文件、无外链、可离线、可打印）。
 - **人工复查区**：工具没能力的项目（条带级/拼接/流式/图号存在性）不写结论，把原图、原数据、
   "你可以这样看"三步清单摆进报告，判断权交读者（`ledger.manual_review[]`）。
@@ -109,11 +115,25 @@ python scripts/render_report.py --ledger <run_dir>/ledger.json --out-dir <run_di
 - 图片标注是**叠加层**（`annotations[]` + SVG），原图字节不动；报告可切"原图/标注图"。
 - 分节无内容写"无"，**不许省略整节**；候选清单单独一节，标题必须写"不构成疑点"。
 
+### 覆盖度守恒（2026-12-08 实测补，最容易被忽略的一条）
+
+`findings[]` 为空时，1–10 号 lint 全是空集真值 → 全 PASS，但那不代表"查过了"。
+所以 ledger 必须写 **`slot_status[]`**：14 个 slot 逐条给 `status`（`RUN` / `UNAVAILABLE` /
+`NO_CAPABILITY` / `MISSING_ASSET` / `OPTIONAL_MISSING`），非 `RUN` 必须有 `reason`。
+渲染器据此在 full 版顶部与 lite 版都输出**覆盖度摘要**（执行几个 / 未执行几个 / 各自原因），
+并附一句"0 条 L2 结论不等于已排除"。lint 第 11 条复核：`slots_run + slots_skipped == slots_planned`，
+且 `slots_skipped > 0` 时不允许既无 `slot_status[]` 又无 `run.degraded[]`。
+
+**写报告时禁止**：把"无"读成"已排除"；把未跑的 slot 静默跳过；把降级原因只写在散文里不进结构字段。
+
 ## 八、什么时候停手（转人工，不给结论）
 
 | 情形 | 动作 |
 |---|---|
 | `kp < 50` | 标 `NO-DISCRIMINATIVE-POWER`，转人工；不写"无复用" |
+| `SAME-SOURCE-ADJACENT` / `KP-SATURATED` / `OUT-OF-DOMAIN` | 标 `guard_status`，该工具输出降级到 `candidates[]`，不写 findings |
+| 需要整图级 ORB | 先过 G1.d；kp 被 `max_features` 截断或输入未经 `panel_split` → 不作复用证据 |
+| 非荧光面板走了 `channel_check` | 标 `OUT-OF-DOMAIN`，分类标签只进 `candidates[]` |
 | 条带级复用 / 背景拼接 / 流式异常 | 直接说"本工具答不了"，给 `gaps.md` 的人工清单 |
 | 需要源数据 XLSX 但拿不到 | 数字轨全部标 `UNAVAILABLE`，报告顶部挂横幅 |
 | 路径 `exists:false` | 该 route 标 `MISSING`，不许用"应该是这个路径"顶上 |

@@ -161,6 +161,21 @@ table.cand th { color: var(--muted); font-weight: 500; white-space: nowrap; }
 .chart .bar.s-medium > span { background: #d9b25c; }
 .chart .bar.s-low > span { background: #b9b2a4; }
 
+/* ---------- 覆盖度摘要（零结论时防「静默跳过」） ---------- */
+.coverage { margin: 28px 0 8px; padding: 16px 20px; background: #faf8f3;
+            border: 1px solid var(--line); border-left: 4px solid var(--band-bar); }
+.coverage h2 { font-size: 16px; margin: 0 0 8px; }
+.cov-warn { margin: 10px 0; padding: 10px 12px; background: var(--alert-bg);
+            border-left: 3px solid var(--alert); color: #6d1611;
+            font: 13px/1.7 system-ui, sans-serif; }
+table.cov { width: 100%; border-collapse: collapse; margin-top: 8px;
+            font: 12.5px/1.6 system-ui, sans-serif; }
+table.cov th, table.cov td { border-bottom: 1px solid var(--line); padding: 6px 8px;
+                             text-align: left; vertical-align: top; }
+table.cov th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+.cov-st { font: 11px/1 system-ui, sans-serif; padding: 2px 6px; border-radius: 2px;
+          background: #f2efe8; color: var(--warn); white-space: nowrap; }
+
 /* ---------- 页脚 ---------- */
 footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line);
          font: 12px/1.9 system-ui, sans-serif; color: var(--muted); }

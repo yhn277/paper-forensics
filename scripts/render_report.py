@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""render_report.py — ledger.json → 单文件 HTML；先 lint，后渲染。
+"""render_report.py — ledger.json → 单文件 HTML；先校验 schema，再 lint，后渲染。
 
-为什么 lint 放在渲染器里
-------------------------
-`redlines.md` 的 10 条检查如果只是文档，就等于没有。这里把它做成硬门禁：
-lint 有任何 FAIL → **不写 HTML**，退出码 2。这样"出报告"这个动作本身
-就不可能绕过门禁。
+为什么门禁放在渲染器里
+----------------------
+`redlines.md` 的 11 条检查如果只是文档，就等于没有。这里把它做成硬门禁：
+缺 schema 必填键或 lint 有任何 FAIL → **不写 HTML**，退出码 2。
+这样"出报告"这个动作本身就不可能绕过门禁。
+
+2026-12-08 补的两处（COP1 阴性对照实测）：
+  · 渲染前校验 `templates/ledger.schema.json` 的 required：实测 ledger 缺 `findings`
+    键却照样吐出 1.6 MB 报告，字段漏写会静默通过（见 redlines.md D 节）。
+  · lint 第 11 条「覆盖度守恒」：零结论时 1–10 号检查全是空集真值，
+    8 个 slot 没跑也会被判 PASS；现在必须逐 slot 留痕并渲染覆盖度摘要。
 
 用法
 ----
@@ -37,6 +43,12 @@ HERE = Path(__file__).resolve().parent
 SKILL_ROOT = HERE.parent
 TEMPLATE = SKILL_ROOT / "templates" / "report.html"
 CSS_PATH = SKILL_ROOT / "assets" / "style.css"
+SCHEMA_PATH = SKILL_ROOT / "templates" / "ledger.schema.json"
+
+# G1.c / G1.d 命中标记：带这些标记的条目必须降级到 candidates[]（lint 第 4 条）
+GUARD_STATUSES = {"SAME-SOURCE-ADJACENT", "KP-SATURATED", "OUT-OF-DOMAIN"}
+SKIP_STATUSES = {"UNAVAILABLE", "NO_CAPABILITY", "MISSING_ASSET", "OPTIONAL_MISSING", "PARTIAL"}
+ALL_SLOT_STATUSES = {"RUN"} | SKIP_STATUSES
 
 SEV_CN = {"critical": "极高", "high": "高", "medium": "中", "low": "低"}
 SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -95,6 +107,36 @@ def text_of(ledger: dict) -> str:
     return "\n".join(parts)
 
 
+# ------------------------------------------------------- schema 必填校验
+def validate_schema(ledger: dict) -> list[str]:
+    """渲染前的硬校验：缺必填键 / 类型不对 → 返回错误列表，调用方据此退出 2。
+
+    只验 `required` 与容器类型，不引第三方 jsonschema（离线可跑）。
+    `lint` 是渲染器回填产物，已从 required 移除，见 redlines.md D 节。
+    """
+    errs: list[str] = []
+    try:
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    except Exception as e:
+        return [f"读不到 schema：{SCHEMA_PATH.as_posix()}（{e}）"]
+
+    for key in schema.get("required", []):
+        if key not in ledger:
+            errs.append(f"缺必填顶层键 `{key}`（0 条结论也要显式写 \"findings\": []）")
+    for key in ("findings", "candidates", "slot_status", "sections", "manual_review"):
+        if key in ledger and not isinstance(ledger[key], list):
+            errs.append(f"`{key}` 必须是数组，实际是 {type(ledger[key]).__name__}")
+
+    run = ledger.get("run") or {}
+    if not isinstance(run, dict):
+        errs.append("`run` 必须是对象")
+    else:
+        for key in ("run_id", "mode", "paper", "started_at", "env"):
+            if key not in run:
+                errs.append(f"`run` 缺必填键 `{key}`")
+    return errs
+
+
 # ------------------------------------------------------------------ lint
 def lint(ledger: dict, html_text: str | None = None) -> dict:
     items: list[dict] = []
@@ -128,12 +170,15 @@ def lint(ledger: dict, html_text: str | None = None) -> dict:
         ("L1 混入 findings：" + ", ".join(map(str, l1))) if l1 else
         ("id 重叠：" + ", ".join(sorted(map(str, overlap)))) if overlap else "隔离成立")
 
-    # 4 kp + 平坦度 + 存疑标签
+    # 4 kp + 平坦度 + 守卫状态 + 存疑标签
     bad = []
     for f in findings:
+        ev = f.get("evidence") or {}
+        # G1.c / G1.d 命中的条目不许出现在 findings[]（须降级到 candidates[]）
+        if ev.get("guard_status") in GUARD_STATUSES:
+            bad.append(f"{f.get('id')}(guard_status={ev['guard_status']}，须降级到 candidates[])")
         if not str(f.get("slot", "")).startswith("image."):
             continue
-        ev = f.get("evidence") or {}
         kp = ev.get("kp")
         tool = str((f.get("skill") or {}).get("tool") or "").lower()
         if not isinstance(kp, int):
@@ -151,7 +196,7 @@ def lint(ledger: dict, html_text: str | None = None) -> dict:
         if isinstance(kp, int) and (kp < 150 or ev.get("kp_status")) \
                 and not f.get("human_judgement_required"):
             bad.append(f"{f.get('id')}(kp={kp}，缺 human_judgement_required 标签)")
-    add(4, "image.* 带 kp/平坦度；kp<150 挂“存疑”标签", not bad,
+    add(4, "image.* 带 kp/平坦度/守卫状态；kp<150 挂“存疑”标签", not bad,
         "无 image finding" if not any(str(f.get("slot", "")).startswith("image.") for f in findings)
         else ("全部合规" if not bad else "不合规：" + ", ".join(bad)))
 
@@ -217,7 +262,38 @@ def lint(ledger: dict, html_text: str | None = None) -> dict:
         "无图片项" if not any((f.get("images") or {}).get("original") for f in findings)
         else ("全部合规" if not bad else "不合规：" + ", ".join(bad)))
 
-    order = [1, 3, 4, 2, 5, 8, 6, 7, 9, 10]
+    # 11 覆盖度守恒与降级留痕（2026-12-08；零结论时这一条才是真门禁）
+    counts = ledger.get("counts") or {}
+    planned, run_n, skip_n = (counts.get(k) for k in ("slots_planned", "slots_run", "slots_skipped"))
+    ss = ledger.get("slot_status") or []
+    degraded = (ledger.get("run") or {}).get("degraded") or []
+    cov_bad: list[str] = []
+    cov_notes: list[str] = []
+    if all(isinstance(x, int) for x in (planned, run_n, skip_n)) and run_n + skip_n != planned:
+        cov_bad.append(f"counts 不守恒：{run_n}+{skip_n} != {planned}")
+    if isinstance(skip_n, int) and skip_n > 0 and not ss and not degraded:
+        cov_bad.append("slots_skipped>0 但既无 slot_status[] 也无 run.degraded[]（静默跳过）")
+    if ss:
+        if isinstance(planned, int) and len(ss) != planned:
+            cov_bad.append(f"slot_status 条数 {len(ss)} != slots_planned {planned}")
+        for item in ss:
+            if not isinstance(item, dict):
+                cov_bad.append("slot_status 条目不是对象")
+                continue
+            st = item.get("status")
+            if st not in ALL_SLOT_STATUSES:
+                cov_bad.append(f"{item.get('slot')}: 非法 status {st}")
+            elif st in SKIP_STATUSES and not str(item.get("reason") or "").strip():
+                cov_bad.append(f"{item.get('slot')}: {st} 缺 reason")
+        cov_notes.append(f"slot_status {len(ss)} 条逐 slot 留痕")
+    elif degraded:
+        cov_notes.append("仅有 run.degraded[] 散文留痕（建议补 slot_status[]）")
+    if not findings and isinstance(skip_n, int) and skip_n > 0:
+        cov_notes.append(f"0 条 L2 结论 + {skip_n} 个 slot 未执行 → 覆盖度摘要必渲染")
+    add(11, "覆盖度守恒与降级留痕（零结论时防静默跳过）", not cov_bad,
+        ("；".join(cov_notes) or "无降级项") if not cov_bad else "不合规：" + "; ".join(cov_bad))
+
+    order = [11, 1, 3, 4, 2, 5, 8, 6, 7, 9, 10]
     items.sort(key=lambda x: order.index(x["no"]))
     verdict = "PASS" if all(i["status"] != "FAIL" for i in items) else "FAIL"
     return {"ran_at": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -346,10 +422,11 @@ def render_source(f: dict, base: Path, embed: bool) -> str:
 def needs_flag(f: dict) -> bool:
     """假安全感判定：命中即挂（存疑，需人工判断）。
 
-    三条任一即为真：
+    四条任一即为真：
       1. ledger 显式写了 human_judgement_required；
       2. evidence.kp_status == NO-DISCRIMINATIVE-POWER；
-      3. image.* 的 kp 落在 50–150 黄区（结论能用，但弱纹理可能漏检）。
+      3. image.* 的 kp 落在 50–150 黄区（结论能用，但弱纹理可能漏检）；
+      4. evidence.guard_status 命中 G1.c / G1.d（同源相邻切片 / kp 饱和 / 越域）。
     原则是"宁可错杀"：标了不影响结论，漏标会让读者高估证据。
     """
     ev = f.get("evidence") or {}
@@ -357,6 +434,7 @@ def needs_flag(f: dict) -> bool:
     return bool(
         f.get("human_judgement_required")
         or ev.get("kp_status") == "NO-DISCRIMINATIVE-POWER"
+        or ev.get("guard_status") in GUARD_STATUSES
         or (isinstance(kp, int) and kp < 150)
     )
 
@@ -532,6 +610,8 @@ def render_chart(findings: list[dict]) -> str:
 
 def render_toc(ledger: dict) -> str:
     lis = []
+    if ledger.get("counts") or ledger.get("slot_status"):
+        lis.append('<li><a href="#sec-coverage">本次覆盖度</a></li>')
     for key, title in DEFAULT_SECTIONS:
         items = [f for f in (ledger.get("findings") or [])
                  if section_key(str(f.get("slot", ""))) == key]
@@ -576,6 +656,85 @@ def render_banners(ledger: dict) -> str:
             f'{items}</div>')
 
 
+def _coverage_rows(ledger: dict) -> list[tuple[str, str, str, str]]:
+    """把覆盖度信息归一化成 (slot, status, reason, evidence_ref) 四元组。"""
+    ss = ledger.get("slot_status") or []
+    rows: list[tuple[str, str, str, str]] = []
+    if ss:
+        for item in ss:
+            if isinstance(item, dict):
+                rows.append((str(item.get("slot") or "?"), str(item.get("status") or "?"),
+                             str(item.get("reason") or ""), str(item.get("evidence_ref") or "")))
+        return rows
+    # 兼容旧 ledger：从 run.degraded[] 反推
+    for d in (ledger.get("run") or {}).get("degraded") or []:
+        reason = str(d.get("reason") or "")
+        for slot in (d.get("slots") or []):
+            rows.append((str(slot), "UNAVAILABLE", reason, ""))
+    if not rows and isinstance((ledger.get("counts") or {}).get("slots_skipped"), int) \
+            and (ledger.get("counts") or {}).get("slots_skipped", 0) > 0:
+        rows.append(("(未逐条登记)", "UNAVAILABLE", "见 run.degraded[] 散文，建议补 slot_status[]", ""))
+    return rows
+
+
+def render_coverage(ledger: dict) -> str:
+    """覆盖度摘要：零结论时把「查了几个 / 没查几个 / 为什么没查」摆到台面上。"""
+    counts = ledger.get("counts") or {}
+    findings = ledger.get("findings") or []
+    planned, run_n, skip_n = (counts.get(k) for k in ("slots_planned", "slots_run", "slots_skipped"))
+    rows = _coverage_rows(ledger)
+    if not rows and not isinstance(planned, int):
+        return ""
+
+    if isinstance(planned, int):
+        summary = (f"{planned} 个检测 slot：{run_n or 0} 已执行 / {skip_n or 0} 未执行；"
+                   f"本次 {len(findings)} 条达到 L2 的疑点。")
+    else:
+        summary = f"本次 {len(findings)} 条达到 L2 的疑点；覆盖度见下表。"
+
+    skipped = [r for r in rows if r[1] in SKIP_STATUSES]
+    table = ""
+    if skipped:
+        body = "".join(
+            f"<tr><td>{esc(s)}</td><td><span class='cov-st'>{esc(st)}</span></td>"
+            f"<td>{esc(reason)}</td><td>{esc(ref)}</td></tr>"
+            for s, st, reason, ref in skipped)
+        table = ('<table class="cov"><thead><tr><th>未执行 / 降级的 slot</th><th>状态</th>'
+                 '<th>原因</th><th>证据指针</th></tr></thead><tbody>' + body + '</tbody></table>')
+
+    warn = ""
+    if not findings:
+        warn = ('<div class="cov-warn">本次 0 条达到 L2 的疑点。四个分节里的“无”只表示'
+                '本工具在本篇上未产出可交付证据，<strong>不等于“已排除”</strong>；'
+                '未执行的能力见下表，判断权归读者。</div>')
+    return ('<section class="coverage" id="sec-coverage"><h2>本次覆盖度</h2>'
+            f'<div class="chapter-note">{esc(summary)}</div>{warn}{table}</section>')
+
+
+def coverage_brief(ledger: dict) -> str:
+    """lite 版覆盖度：零结论时不许把未跑的 slot 藏在两行「无」后面。"""
+    counts = ledger.get("counts") or {}
+    findings = ledger.get("findings") or []
+    planned, run_n, skip_n = (counts.get(k) for k in ("slots_planned", "slots_run", "slots_skipped"))
+    rows = _coverage_rows(ledger)
+    skipped = [r for r in rows if r[1] in SKIP_STATUSES]
+    lines: list[str] = []
+    if isinstance(planned, int):
+        lines.append(f"<li><strong>覆盖度</strong>：{planned} 个 slot，{run_n or 0} 已执行 / "
+                     f"{skip_n or 0} 未执行；本次 {len(findings)} 条 L2 疑点。</li>")
+    for s, st, reason, _ref in skipped[:8]:
+        lines.append(f"<li>{esc(s)} · {esc(st)}：{esc(reason)}</li>")
+    if len(skipped) > 8:
+        lines.append(f"<li>另有 {len(skipped) - 8} 项，见完整版覆盖度表。</li>")
+    if not findings:
+        lines.append("<li><strong>0 条 L2 结论不等于“已排除”</strong>；未覆盖范围见完整版「本次覆盖度」。</li>")
+    if not lines:
+        return ""
+    return ('<h2>本次覆盖</h2><ul>' + "".join(lines) + '</ul>'
+            '<p class="chapter-note">完整覆盖度表见 '
+            '<a href="report-full.html#sec-coverage">完整版</a>。</p>')
+
+
 def render_lite(ledger: dict) -> str:
     """lite：四段，只有决策信息。R2/R3 照旧；R1/R4/R5 豁免。"""
     fs = sorted(ledger.get("findings") or [], key=lambda x: SEV_ORDER.get(x.get("severity"), 9))
@@ -597,8 +756,10 @@ def render_lite(ledger: dict) -> str:
 <h1>{(ledger.get('run') or {}).get('paper', {}).get('title') or '未命名'} · 精简版</h1>
 <div class="chapter-note">四段决策版。每条带编号，点回完整版。语体：R2 证据挂载、R3 评价词后置照旧执行。</div>
 
+{coverage_brief(ledger)}
+
 <h2>必须改的 3 处</h2>
-<ul>{''.join(li(f) for f in must) or '<li>无。</li>'}</ul>
+<ul>{''.join(li(f) for f in must) or '<li>无。本次覆盖度与未执行项见上节，这不等于“已排除”。</li>'}</ul>
 
 <h2>建议查的 3 处</h2>
 <ul>{''.join(li(f) for f in later) or '<li>无。</li>'}</ul>
@@ -660,6 +821,7 @@ def build_html(ledger: dict, base: Path, embed: bool) -> str:
         "{{MODE}}": esc((ledger.get("run") or {}).get("mode") or ""),
         "{{META_ROWS}}": render_meta(ledger),
         "{{BANNERS}}": render_banners(ledger),
+        "{{COVERAGE}}": render_coverage(ledger),
         "{{TOC}}": render_toc(ledger),
         "{{SECTIONS}}": render_sections(ledger, base, embed),
         "{{MANUAL}}": render_manual(ledger, base, embed),
@@ -692,6 +854,14 @@ def main() -> int:
         return 3
     ledger = json.loads(lp.read_text(encoding="utf-8"))
     base = lp.parent
+
+    errs = validate_schema(ledger)
+    if errs:
+        print("ledger schema 校验失败（未写出任何 HTML）：")
+        for e in errs:
+            print(f"  · {e}")
+        print('修复后重跑。0 条结论也要显式写 "findings": []。')
+        return 2
 
     res = lint(ledger)
     print_lint(res)

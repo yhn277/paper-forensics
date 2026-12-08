@@ -3,7 +3,7 @@
 # 作用：把 routing.yaml 里的逻辑名（IA.image_dup）解析成磁盘真路径。
 #
 # v0.2 的变化（为了别人 clone 下来能跑）：
-#   旧版：17 条绝对路径写死 C:/Users/20917/...，换台机器全 MISSING。
+#   旧版：17 条绝对路径写死 ~/...，换台机器全 MISSING。
 #   新版：只登记「相对布局」，根目录由 env / 搜索路径 / paths.local.yaml 解析。
 #
 # 解析顺序（check_env.py:resolve_paths）：
@@ -13,8 +13,15 @@
 #   3. 对每个 skill 独立搜索：谁在哪找到就用谁（允许散落在不同目录）
 #
 # 找不到怎么办：python scripts/fetch_deps.py --yes   # 自动 clone 五个依赖
+#
+# 退出码统一口径（v1.1）：
+#   每个 asset 的 exit_semantics 只描述「那个脚本自己的退出码」，**不能当作业状态**
+#   （image_dup.py 恒 0；image_dup_orb.py 只在有 flag 时 1）。
+#   无头调度请用统一包装：python scripts/run_tool.py <subcommand>
+#     0 = 完成无 flag / 1 = 完成有 flag / 2 = 输入或脚本错误 / 3 = G1 守卫拦下（结果不可作证据）
+#   灰区批量用 orb-batch --resume，避开逐对起 CLI 的 120 s 超时。
 
-version: 0.2
+version: 0.3
 skills_root_env: PF_SKILLS_ROOT
 local_override: paths.local.yaml
 
@@ -22,7 +29,7 @@ search_roots:
   - "$PF_SKILLS_ROOT"
   - "~/.workbuddy/skills-src"
   - "<skill_root>/_deps"
-  - "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src"   # 作者本机兜底，可删
+  - "~/WorkBuddy/MCP与skill的智能体工作/skills-src"   # 示例本机兜底（~ 展开到各自主目录），可删
   - "D:/skills-src"
 
 # 每个依赖 skill 在「skills 根目录」下的相对位置

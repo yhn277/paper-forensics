@@ -1,6 +1,10 @@
 # paper-forensics
 
-**论文打假取证总则** · v1.0.0
+**论文打假取证总则** · v1.1.0
+
+> v1.1.0（2026-12-08）：基于一次 COP1/Cell 全文实测（阴性对照）补了三处硬伤——
+> G1.c/G1.d 判别力守卫、覆盖度守恒（lint 第 11 条 + 报告覆盖度摘要）、整页渲染取图流程；
+> 新增 `scripts/run_tool.py` 编排层。详见 `docs/REGRESSION.md` §六。
 
 给一篇已发表论文，按 slot 路由调度 `integrity-auditor` 等 skill 的取证脚本，
 产出**带定量证据**的 HTML 质疑材料。三种模式：`quick` 单点质疑 / `full` 全文体检 / `defense` 应诉自证。
@@ -24,10 +28,17 @@ PubPeer 式的发表后质疑，难点不在"看出可疑"，而在**让质疑�
 
 | 门禁 | 判据 | 违反后果 |
 |---|---|---|
-| **G1 判别力** | `kp ≥ 50`（管 ORB）+ 灰度 `std ≥ 3` 且灰阶 `≥ 5`（管 dHash） | 该工具结论作废，转人工 |
+| **G1.a 纹理** | 逐图 `kp ≥ 50`（管 ORB） | ORB 结果作废，转人工 |
+| **G1.b 平坦度** | 灰度 `std ≥ 3` 且灰阶 `≥ 5`（管 dHash） | dHash 结果作废（空白图恒 0） |
+| **G1.c 同源相邻 / 小图元** | 同父图相邻切片、长宽比 > 8、或两块长边 ≤ 200 px | 该图对**不进 ORB 队列**，写 `candidates[]` |
+| **G1.d 适用域 / kp 饱和** | `kp < max_features`；`channel_check` 只用于荧光显微图 | 标 `KP-SATURATED` / `OUT-OF-DOMAIN`，不进 `findings[]` |
 | **G2 灰区升级** | dHash 16–60 必须自动跑 ORB；`>60` 不等于清白（同图旋转实测 107） | 本次输出无效 |
 | **G3 双数组隔离** | `candidates[]`（L1）与 `findings[]`（L2+ 带定量证据）物理分离 | **整份作废** |
 | **G4 等级不升格** | 写"确认"只允许：两次独立来源 / 作者承认 / 原始元数据仍无法解释 | 自动改回"疑似" |
+
+**另有一条结构硬约束（lint 第 11 条）**：`slots_run + slots_skipped == slots_planned`，
+每个未执行的 slot 必须在 `slot_status[]` 里带 `status` + `reason`；零结论时报告顶部与 lite 版
+必须显示覆盖度摘要。**`findings: []` 必须显式写出**（缺键 → 渲染器退出码 2）。
 
 ## 安装
 
@@ -36,7 +47,7 @@ PubPeer 式的发表后质疑，难点不在"看出可疑"，而在**让质疑�
 ```bash
 # 1) 装本 skill
 git clone https://github.com/yhn277/paper-forensics.git ~/.workbuddy/skills/paper-forensics
-#    （或用 zip：unzip paper-forensics-1.0.0.zip -d ~/.workbuddy/skills/）
+#    （或用 zip：unzip paper-forensics-1.1.0.zip -d ~/.workbuddy/skills/）
 
 # 2) 拉依赖（默认 dry-run，先看一眼计划）
 python ~/.workbuddy/skills/paper-forensics/scripts/fetch_deps.py
@@ -87,7 +98,18 @@ python scripts/setup_paths.py --remove          # 想回到自动探测
 | poppler | `pdftotext` / `pdfimages` / `pdftoppm` ≥ 25 | 取料全阻塞 |
 | Python 包 | `cv2` `numpy` `Pillow` `openpyxl`（`scipy` 可选） | 对应 slot 不可用 |
 | 外部 skill | `integrity-auditor`（主力）、`research-integrity-auditor`、`geng-academic-fraud-detector`、`fact-checker-skill`、`submission-audit` | 对应 slot 不可用 |
-| R（可选） | `R` + `statcheck` | `num.grim_pvalue` 无法批量 |
+| R（可选） | `R` + `statcheck` | `num.grim_pvalue` 无法批量复算，`OPTIONAL_MISSING` 不阻塞 |
+
+可选依赖怎么补（不装也能跑，只是 `num.grim_pvalue` 标 `OPTIONAL_MISSING / UNAVAILABLE`）：
+
+```bash
+# R 本体装好后（Windows 从 CRAN 装 R，Linux apt install r-base-core）
+Rscript -e 'install.packages("statcheck", repos="https://cloud.r-project.org")'
+```
+
+**没有源数据 XLSX 时的标准话术**：数字轨 script 全部无输入，标 `UNAVAILABLE`，
+报告里写"此处的'无'是查不了，不是查过没问题"，并向作者索取 Source Data；
+不许写"未发现数字异常"。
 
 依赖位置不写死：`references/paths.yaml` 只登记相对布局，由 `PF_SKILLS_ROOT` / `search_roots` / `paths.local.yaml` 解析；找不到的项在自检里逐条标 `MISSING`，不会假装可用。
 
@@ -103,15 +125,22 @@ defense 我被质疑了 → 1–2 天，反方向：先看对方指哪一处，�
 
 ```bash
 python scripts/check_env.py --out runs/<id>/env.json
-# 按 references/routing.yaml 的 pipelines.<mode> 逐步走
+# 取图：整页 300 dpi 渲染 + 按图区裁切，不要用 pdfimages 裸抽
+pdftoppm -r 300 -png -f <p> -l <p> paper.pdf runs/<id>/pages/
+# 按 references/routing.yaml 的 pipelines.<mode> 逐步走；页→图映射见 page_mapping
+python scripts/run_tool.py filter-adjacent --pairs runs/<id>/gray_pairs.txt --out runs/<id>/filtered.json
 python scripts/render_report.py --ledger runs/<id>/ledger.json --out-dir runs/<id>
 ```
 
-`render_report.py` **先 lint 后渲染**：10 条检查任一 FAIL 就不写 HTML（退出码 2）。
+`render_report.py` **先校验 schema 必填 → 再跑 11 条 lint → 后渲染**：缺 `findings` 键或任一 lint FAIL
+就不写 HTML（退出码 2）。`run_tool.py` 给外部脚本提供稳定退出码（`0` 完成 / `1` 有 flag /
+`2` 阻塞 / `3` 守卫拦下），别再拿 `image_dup.py` 恒为 0 的退出码当作业状态。
 
 ## 报告里有什么
 
 - **页头**：文章信息 + 环境快照；有降级能力时挂红色横幅。
+- **覆盖度摘要**（v1.1 新增）：14 个 slot 执行几个 / 未执行几个 / 各自原因；零结论时
+  固定提示"0 条 L2 不等于已排除"。lite 版同样有「本次覆盖」段。
 - **四个分节**：逻辑 / 图片 / 数据 / 其他。**没有疑点也写"无"，并注明检查范围**。
 - **人工复查区**：工具没能力的项目（条带级 / 拼接 / 流式 / 图号存在性），把**原图、原数据表、自查清单**摆出来，判断权交读者。
 - **存疑标签**：`kp<150` 或已知有盲区的条目，标题旁固定挂 **（存疑，需人工判断）**。宁可错杀，不许漏标。
@@ -130,14 +159,15 @@ paper-forensics/
 │   ├── fetch_deps.py            拉取五个依赖 skill（默认 dry-run）
 │   ├── setup_paths.py           生成/删除 paths.local.yaml
 │   ├── install_deps.py          Python 包安装（默认 dry-run，带护栏）
-│   └── render_report.py         ledger → 单文件 HTML（先 lint 后渲染）
+│   ├── run_tool.py              stdout 解析 / 稳定退出码 / G1.c·G1.d / ORB 分块续跑
+│   └── render_report.py         ledger → 单文件 HTML（schema 校验 + 11 条 lint）
 ├── references/
-│   ├── routing.yaml             15 条 route + 三模式流水线 + 参数漂移
+│   ├── routing.yaml             15 条 route + 三模式流水线 + guardrails / page_mapping / ledger_contract
 │   ├── paths.yaml               逻辑名 → 真路径（每条实测）
-│   ├── gates.md                 四条硬门禁的可执行判定
+│   ├── gates.md                 四条硬门禁（G1 四道）的可执行判定
 │   ├── evidence-grading.md      L0–L3 / 疑似与确认 / defense 三段
 │   ├── gaps.md                  三处硬缺口的人工清单与话术边界
-│   ├── redlines.md              10 条红线 + 10 条 lint
+│   ├── redlines.md              10 条红线 + 11 条 lint + schema 必填校验
 │   ├── report-spec.md           HTML 骨架、人工复查区、存疑标签
 │   └── tone-spec.md             R1–R5 语体（照抄，不许意译）
 ├── templates/                   ledger.schema.json / report.html / issue-card.md
@@ -152,7 +182,20 @@ paper-forensics/
 
 **会给出假安全感**（更要紧）：kp=0 的 ORB 静默通过、dHash>60 当独立、空白图 dHash=0 当强复用、panel_split 只切 1 块、没跑却写"无异常"。
 
-完整 14 条见 `docs/REGRESSION.md`。
+### v1.1 新增：工具判别力退化（COP1/Cell 实测，2026-12-08）
+
+| 工具 | 退化场景 | 实测数字 | v1.1 处置 |
+|---|---|---|---|
+| 整图级 ORB | 未经 `panel_split` 的主图，`kp` 被 `max_features=500` 截到上限 | 7 张主图 20 对里 9 对 ★★★（43%），全是假阳性 | G1.d `KP-SATURATED`，整图级 ORB 不作复用证据 |
+| `channel_check` | 对箱线图/示意图/WB/热图套 G/B 阈值 | 182 面板 136 个贴 `blue+green`；v1.1 域判定 156 个 `OUT-OF-DOMAIN` | R-IMG-05 `gates: [G1, G1d]`、`outputs_to: findings_if_quantified` |
+| `panel_split` + ORB | 连续图被纵切成相邻窄条 | 相邻切片 55–78 matches，5 对命中全是切片伪影 | G1.c 前置过滤：169 对强候选+灰区 → 拦下 79 对 |
+| `dHash < 16` 强候选 | 同一主图内重复的刻度/图例小图元 | 实测 **5 对 ★★★**（dHash 3/5/9/14/15），原结论卡记成 0 | G1.c「同父图小图元」，5 对全拦下 |
+
+**怎么读一份「0 条 L2」的报告**：这次阴性对照跑通 `full`、lint 全 PASS、0 条结论，
+**不等于论文清白**——14 个 slot 只执行 6 个、8 个因无 XLSX / R 未装 / 无算法 / 无 ROI 未执行，
+4 项转人工复查（7 张原图内嵌）。v1.1 起报告强制列覆盖度，别再把"无"读成"已排除"。
+
+完整回归与边界见 `docs/REGRESSION.md`（v1.2 阴性对照在 §六）。
 
 ## 参考
 

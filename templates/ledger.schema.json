@@ -2,10 +2,11 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "paper-forensics ledger",
   "type": "object",
-  "required": ["schema_version", "run", "candidates", "findings", "lint"],
+  "required": ["schema_version", "run", "candidates", "findings"],
   "additionalProperties": true,
+  "description": "lint 由 render_report.py 运行时回填，提交方不要求自带；findings 必须显式存在，0 条结论写 []。缺必填键 → 渲染器退出码 2、不写 HTML（redlines.md D 节）。",
   "properties": {
-    "schema_version": {"const": "1.0"},
+    "schema_version": {"enum": ["1.0", "1.1"], "description": "1.1 起支持 slot_status[] 与 guard_status"},
     "run": {
       "type": "object",
       "required": ["run_id", "mode", "paper", "started_at", "env"],
@@ -57,11 +58,27 @@
     },
     "counts": {
       "type": "object",
+      "description": "slots_run + slots_skipped 必须等于 slots_planned；manual 是人工复查条目数，不参与守恒式。",
       "properties": {
         "slots_planned": {"type": "integer"},
         "slots_run": {"type": "integer"},
         "slots_skipped": {"type": "integer"},
         "manual": {"type": "integer"}
+      }
+    },
+    "slot_status": {
+      "type": "array",
+      "description": "14 个检测 slot 逐条留痕：把「查不了」从散文升级为结构化数据。非 RUN 必须给 reason；lint 第 11 条复核覆盖度守恒，零结论时据此渲染覆盖度摘要。",
+      "items": {
+        "type": "object",
+        "required": ["slot", "status"],
+        "properties": {
+          "slot": {"type": "string"},
+          "status": {"enum": ["RUN", "PARTIAL", "UNAVAILABLE", "NO_CAPABILITY", "MISSING_ASSET", "OPTIONAL_MISSING"]},
+          "reason": {"type": ["string", "null"]},
+          "evidence_ref": {"type": ["string", "null"], "description": "原始 stdout 路径 / 命令出处"},
+          "tool": {"type": ["string", "null"]}
+        }
       }
     },
     "candidates": {
@@ -137,7 +154,20 @@
               "cell": {"type": ["string", "null"]}
             }
           },
-          "evidence": {"type": "object", "description": "原始数值，字段随 slot 变化；image.* 必含 kp"},
+          "evidence": {
+            "type": "object",
+            "description": "原始数值，字段随 slot 变化；image.* 必含 kp",
+            "properties": {
+              "kp": {"type": "integer"},
+              "flatness_std": {"type": "number"},
+              "flatness_levels": {"type": "integer"},
+              "kp_status": {"enum": ["NO-DISCRIMINATIVE-POWER", "FLAT-IMAGE", "KP-SATURATED"]},
+              "guard_status": {
+                "enum": ["SAME-SOURCE-ADJACENT", "KP-SATURATED", "OUT-OF-DOMAIN"],
+                "description": "G1.c/G1.d 命中标记。带此字段的条目不得进 findings[]，须降级到 candidates[]（lint 第 4 条）"
+              }
+            }
+          },
           "quant": {
             "type": "array",
             "minItems": 1,

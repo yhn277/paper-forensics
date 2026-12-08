@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "run": {
     "run_id": "20261205-2220_orbtest",
     "mode": "quick",
@@ -19,7 +19,7 @@
       {
         "name": "integrity-auditor",
         "version": "working copy (no tag)",
-        "path": "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools"
+        "path": "~/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools"
       }
     ],
     "env": {
@@ -51,6 +51,9 @@
     "slots_skipped": 0,
     "manual": 0
   },
+  "slot_status": [
+    {"slot": "image.geometric", "status": "RUN", "reason": null, "evidence_ref": "findings/image/orb_orig_rot90.txt"}
+  ],
   "candidates": [],
   "findings": [
     {
@@ -99,7 +102,7 @@
         "path_id": "IA.image_dup_orb",
         "kind": "python",
         "invocation": "script",
-        "command": "python \"C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/image_dup_orb.py\" orig.png rot90.png flipH.png --strong 30 --weak 12"
+        "command": "python \"~/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/image_dup_orb.py\" orig.png rot90.png flipH.png --strong 30 --weak 12"
       },
       "what_it_did": "用 ORB 对三张图做两两特征匹配（nfeatures=500、Lowe ratio=0.75、含水平镜像描述子），统计存活匹配数与方向。",
       "why_suspicious": "orig 与 flipH 的存活匹配为 381，超过阈值 30；orient 判为 mirror，即水平翻转后逐点对应。同一对图 dHash 距离 135（>60），只跑 dHash 会漏掉这一对。",
@@ -183,7 +186,7 @@
         "path_id": "IA.image_dup_orb",
         "kind": "python",
         "invocation": "script",
-        "command": "python \"C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/image_dup_orb.py\" orig.png rot90.png flipH.png --strong 30 --weak 12"
+        "command": "python \"~/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools/image_dup_orb.py\" orig.png rot90.png flipH.png --strong 30 --weak 12"
       },
       "what_it_did": "同一批 ORB 匹配的第二个配对：orig 与 rot90。",
       "why_suspicious": "旋转 90° 后仍有 381 个存活匹配（ORB 旋转不变）；dHash 107 说明哈希法完全漏检。orient=same 只说明不是镜像，不能读成未旋转。",

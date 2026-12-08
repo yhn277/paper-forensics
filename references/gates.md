@@ -8,21 +8,27 @@
 
 ---
 
-## G1 · 判别力守卫（kp + 平坦度）
+## G1 · 判别力守卫（kp + 平坦度 + 同源相邻 + 适用域）
 
-**判定式**：一张图要进入 `image.*` 比对，必须同时过两道判别力检查；任一道不过，**对应工具的结论作废**。
+**判定式**：一张图要进入 `image.*` 比对，必须过四道判别力检查；任一道不过，**对应工具的结论作废**，
+条目写 `candidates[]` 并在报告里挂「存疑，需人工判断」。
 
-| 检查 | 判据 | 不过时标 |
-|---|---|---|
-| **G1.a 纹理**（管 ORB） | 逐图 `kp ≥ 50` | `NO-DISCRIMINATIVE-POWER` |
-| **G1.b 平坦度**（管 dHash/aHash） | 灰度 `std ≥ 3` 且灰阶数 `≥ 5` | `FLAT-IMAGE / NO-DISCRIMINATIVE-POWER` |
+| 检查 | 判据 | 不过时标 | 管什么 |
+|---|---|---|---|
+| **G1.a 纹理**（管 ORB） | 逐图 `kp ≥ 50` | `NO-DISCRIMINATIVE-POWER` | 低纹理图 ORB 静默给 0 matches |
+| **G1.b 平坦度**（管 dHash/aHash） | 灰度 `std ≥ 3` 且灰阶数 `≥ 5` | `FLAT-IMAGE / NO-DISCRIMINATIVE-POWER` | 空白图 dHash 恒 0 |
+| **G1.c 同源相邻切片 / 小图元**（管 panel_split → G2 队列） | 同父图 + 两轴间隙 ≤ `2·min_gutter_px + 2`（默认 14 px）、长宽比 > 8、或同父图两小块长边 ≤ 200 px | `SAME-SOURCE-ADJACENT` | 连续图纵切相邻条 / 刻度图例重复，必然高 ORB 或低 dHash |
+| **G1.d 适用域 / kp 饱和**（管整图 ORB 与 channel_check） | `kp < max_features`；面板属荧光显微图才用 G/B 阈值 | `KP-SATURATED` / `OUT-OF-DOMAIN` | 拼版整图与非荧光面板越域 |
 
 **为什么是硬门禁**：
 
 - **G1.a**：两张**内容完全相同**的低纹理图，ORB 输出 `kp=0`、0 matches、`EXIT=0`（#A-1，`01-打假卷.md` §2.2）。退出码 0 与"扫过、没问题"无法区分。
 - **G1.b**：PDF 里常有**纯白占位图元/蒙版**。空白图的 dHash **恒为 0**，会被判成"★★★ strong duplicate"——这不是复用，是**哈希对平坦图没有定义**。本机实测（2026-12-05）：Nature 论文第 5 页两个图元 std=0.0、各只有 1 个灰阶、3.5 KB，dHash/aHash 全为 0，两图其实都是白板。
+- **G1.c**：`panel_split` 会把**一张连续图纵切成相邻窄条**。实测（2026-12-08，COP1/Cell）：Fig 3B 热图被切成三列 124 px 宽、幼苗照片被切成两行，ORB 在相邻切片间给 55–78 matches、`kp=273–421`，看起来像"变换复用"，实际是同一张图共享边缘纹理。G2 强制灰区补跑 ORB，结果 150 对里 135 对 `kp<50` 作废、5 对命中**全部**是切片伪影 → 202 秒买回 0 条有效证据。**过滤必须前置到 G2 之前**，事后靠人工降级不算门禁生效。
+- **G1.d**：两个越域场景。① **整图级 ORB**：7 张结构完全不同的主图，`--max-dim 1024` + `max_features=500` 把逐图 kp 全部截到上限 500，21 对里 9 对（43%）★★★，匹配的是拼版共享的版式/白底/字体，不是图像内容。② **channel_check 适用域**：182 个面板里 136 个被贴 `blue+green`，包括箱线图、示意图、WB、热图——G/B 阈值只在荧光显微图上有意义，对非荧光面板给标签等于噪声。R-IMG-05 原 `gates: []` 且 `outputs_to: findings`，是本轮最危险的一处。
 
-**触发条件**：`image.duplicate` / `image.geometric` / `image.local_region` / `image.channel_mislabel` 任一次执行。
+**触发条件**：`image.duplicate` / `image.geometric` / `image.local_region` / `image.channel_mislabel` 任一次执行；
+`G1.c` 额外在 **G2 生成 `pending_orb` 队列之前**执行，`G1.d` 在**决定 `outputs_to` 之前**执行。
 
 **动作**
 1. 逐图算 kp 与平坦度，落 ledger：`evidence.kp`（int）、`evidence.flatness_std`（float）、`evidence.flatness_levels`（int）；
@@ -30,7 +36,9 @@
 3. `kp < 50` → 该图的 **ORB 结果**作废：不得引用 `matches`、不得引用 `orient`、不得用"0 matches"支持"无复用"；
 4. `std < 3` 或 `levels < 5` → 该图的 **dHash/aHash 结果一并作废**（空白图的 0 距离没有信息量），写 `candidates[]`，`note: "FLAT-IMAGE / NO-DISCRIMINATIVE-POWER"`；
 5. `50 ≤ kp < 150` → 允许出结论，但 `defense.cannot_answer` 必须追加"该图 kp=N 偏低，弱纹理可能导致漏检"；
-6. 所有 kp / std / levels 都必须落 ledger，报告【实测】折叠里原样展示。
+6. 所有 kp / std / levels 都必须落 ledger，报告【实测】折叠里原样展示；
+7. `G1.c` 命中 → 该图对**不进 `pending_orb` 队列**，写 `candidates[]`，`source: "kp_guard"`，`note: "SAME-SOURCE-ADJACENT / 同一连续图的相邻切片"`；
+8. `G1.d` 命中 → 标 `KP-SATURATED` 或 `OUT-OF-DOMAIN`，**该工具输出不得进 `findings[]`**；`evidence.guard_status` 落 ledger，lint 第 4 条会拦。
 
 **边界（2026-12-05 回归后两次修正，必须照此执行）**
 
@@ -48,6 +56,9 @@
 - ❌ "dHash=0 → 同一张图"（空白图、纯色图、大面积单色背景都给 0）
 - ❌ "EXIT=0 → 通过"（`image_dup.py` **恒**返回 0；`image_dup_orb.py` 只在有 flag 时返回 1）
 - ❌ 只看组内最小 kp，不看逐图 kp（一张 381 一张 0，取小组最小值得 0 就会误杀整组）
+- ❌ "整图级 ORB 9 对 ★★★ → 有复用"（7 张无关主图共享版式，kp 全被截到 500 上限；43% 假阳性）
+- ❌ "channel_check 说 136 个面板 blue+green → 通道错标"（多数是箱线图/示意图，越域）
+- ❌ "相邻热图列 78 matches 是复用"（同一张连续图被纵切，G1.c 必须前置拦掉）
 
 **落地命令**
 
@@ -87,6 +98,48 @@ PY
 
 ---
 
+## G1.c · 同源相邻切片过滤（2026-12-08 新增）
+
+**判定式**：候选图对 `(a, b)` 满足以下任一条 → 标 `SAME-SOURCE-ADJACENT`，**不进 G2 的 ORB 队列**：
+
+| 条件 | 判据 | 依据 |
+|---|---|---|
+| 同父图且坐标相邻 | `a.parent_figure == b.parent_figure` 且 x、y 两轴间隙均 ≤ `2·min_gutter_px + 2`（默认 14 px） | `panel_split` 标称 gutter=6，但实测相邻面板间隙可达 9 px（幼苗两行）；阈值取 2 倍 gutter + 容差才兜得住 |
+| 极端窄条 | 任一切片 `max(w,h)/min(w,h) > 8` | 热图列 124×1172、幼苗行 998×77 都是纵切产物 |
+| 同父图小图元 | 两块长边都 ≤ 200 px | 实测 dHash 有 **5 对 <16 的 ★★★ 强候选**（3/5/9/14/15），全是 Fig 3 内重复的刻度/图例小条（51×195、65×63 等），不是跨图复用 |
+
+`panel_split` 的输出文件名自带坐标（`Fig3_p6_panel_027_y59-1231_x1416-1540.png`），父图与边界可直接从文件名解析，不需要额外元数据：
+`parent_figure = Fig3_p6`，`x=(1416,1540)`，`y=(59,1231)`。
+
+**动作**：`scripts/run_tool.py filter-adjacent --pairs <pairs.txt> --out <filtered.json>` 一次性输出
+`keep[]` / `dropped[]`，`dropped[]` 逐条给 `reason`。`keep[]` 才交给 G2。
+**喂给它的队列必须包含 `dHash<16` 的强候选**，不只是 `16–60` 灰区——强候选原先直接进
+`findings[]`，比灰区更危险；实测 5 对 ★★★ 全是同图小图元，一条都不该进报告。
+**不许**：先把 150 对全跑完 ORB 再人工把 5 对命中降级——那不是门禁，是事后补救，且浪费 202 秒并触发工具层 120 s 超时。
+
+**反例**：❌ "Fig3_027 / Fig3_028 有 78 matches、orient=mirror，疑似复用" —— 两栏是同一张热图被纵切出的相邻条纹，相位连续，不构成复用。
+
+---
+
+## G1.d · 适用域与 kp 饱和守卫（2026-12-08 新增）
+
+**判定式 A（KP-SATURATED）**：逐图 `kp >= max_features`（默认 500）→ ORB 特征被 `--max-dim` / `nfeatures` 截断，
+`matches` 不再单调反映内容重合度。**该次 ORB 结果作废**，标 `KP-SATURATED`，整图级比较尤其必查。
+实测：7 张主图逐图 kp 全为 500（上限），21 对里 9 对 ★★★，全部为假阳性。
+
+**判定式 B（OUT-OF-DOMAIN）**：`channel_check` 的 G/B 阈值只在**荧光显微图**上校准（Wang Ping Fig 2f 单例）。
+非荧光面板（箱线图 / 示意图 / WB / 热图 / 照片）→ 标 `OUT-OF-DOMAIN`，分类标签**不得进 `findings[]`**，
+只能作为候选线索记在 `candidates[]`。粗判不需要新算法：读 RGB 三通道的非零占比与饱和度，
+三通道信号均匀且接近中性色的面板判为非荧光；拿不准一律 `OUT-OF-DOMAIN`（宁可错杀）。
+
+**动作**：`scripts/run_tool.py guard-domain --panels <dir> --out <domain.json>` 输出 `{panel: FLUORESCENCE|OUT-OF-DOMAIN|UNKNOWN}`；
+`guard-kp --stdout <orb.txt> --max-features 500` 输出饱和图清单。两个结果都写进 `ledger.slot_status[].evidence_ref` 或 `candidates[].note`。
+
+**关联改动**：`R-IMG-02.never` 增加"整图级（未经 panel_split）ORB 不作复用证据"；
+`R-IMG-05.gates` 由 `[]` 改为 `[G1, G1d]`，`outputs_to` 改为 `findings_if_quantified`，并加适用域前置条件。
+
+---
+
 ## G2 · 灰区升级
 
 **判定式**：`16 ≤ dHash ≤ 60` 的图对，**必须**有一条对应的 ORB 记录；没有 = 本次输出无效。
@@ -97,8 +150,8 @@ PY
 
 **动作**
 1. 解析 `image_dup.py` 表格，取 `dHash` 列；
-2. 对每对 `16 ≤ d ≤ 60`，登记 `pending_orb`；
-3. 逐对跑 ORB，结果写回同一 finding 的 `evidence.orb`；
+2. 对每对 `16 ≤ d ≤ 60`，**先过 G1.c 同源相邻切片过滤**，被拦的写 `candidates[]`；剩下的才登记 `pending_orb`；
+3. 逐对跑 ORB（推荐 `scripts/run_tool.py orb-batch --resume`，一次加载特征、可断点续跑），结果写回同一 finding 的 `evidence.orb`；
 4. lint 检查：`pending_orb` 里每一对都能在 ledger 找到 `slot: image.geometric` 的记录，缺一条就 FAIL；
 5. `d > 60` 的图对，若人工判断"视觉上可疑"，同样跑 ORB，并在 `never` 里注明"dHash>60 不构成清白证明"。
 
@@ -166,15 +219,19 @@ done < "$RUN/gray_pairs.txt"
 | `defense` | 必过 | 只对"对方指出的那一处"过 | 必过 | 必过 | 路由方向是反的：先看指控，再选能出"差异量化"的工具 |
 
 **任何模式下，四条门禁的失败都是"整份输出无效"，没有"部分通过"。**
+`G1.c` / `G1.d` 是 G1 的组成部分，**三种模式一律必过**：`quick` 只比一对也要先判是不是同源相邻切片，
+`defense` 对方指的那一张整图也要先查 kp 饱和。
 
 ---
 
-## 附 · 本机命令陷阱（三条都是实测踩过的，不是预防性提醒）
+## 附 · 本机命令陷阱（四条都是实测踩过的，不是预防性提醒）
 
 | # | 现象 | 原因 | 正确写法 |
 |---|---|---|---|
 | 1 | bash 里写的 `/tmp/x`，Python 找不到 | Git Bash 把 `/tmp` 映射到 `C:/Users/<u>/AppData/Local/Temp`；Python 的 `Path("/tmp")` 是 `C:/tmp` | 交叉调用时用 `cygpath -m /tmp/x` 取 Windows 形式，或全程写 Windows 绝对路径 |
 | 2 | `while read p; do pdfimages -f "$p" ...; done` 一个文件都不出，且不报错 | Python 写出的文本默认 CRLF，`read` 带回 `\r`，`-f "1\r"` 静默失败 | `tr -d '\r' < list.txt \| while read -r p; do ...; done` |
 | 3 | `cmd \| tee out.txt; echo $?` 永远是 0 | `$?` 是管道最后一个命令（tee）的退出码 | 用 `${PIPESTATUS[0]}`，或先重定向再 `cat` |
+| 4 | 灰区 150 对逐对起 CLI，第 94 对被 120 s 超时 SIGTERM | ORB 每对都重新加载 cv2 与图片；累积 202 s | `scripts/run_tool.py orb-batch --resume`，进程内复用特征 + 断点续跑；并把 G1.c 过滤前置，队列本身就变短 |
 
 第 3 条直接关系到 G1：`image_dup_orb.py` 有 flag 时返回 1，但加了 `| tee` 就看不到。**退出码不可信，只读 stdout**——这条本来就是门禁的立场，现在有了机器层面的第二个理由。
+第 4 条是 G1.c 的执行理由：不是"跑慢点也能忍"，而是长队列会在无头调度里直接被超时杀掉、且失败点难以续跑。

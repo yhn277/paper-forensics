@@ -1,12 +1,19 @@
-# paper-forensics · routing.yaml v1.0
+# paper-forensics · routing.yaml v1.1
 # 基线：01-打假卷.md 第七节 v0.1。本版是**落地**，不是重写：
 #   - 保留全部 15 条 route 的 id / slot / never / evidence_level / gives；
-#   - 改动 5 处，逐处标 [改] 并给理由：
+#   - 改动逐处标 [改] 并给理由：
 #       [改]1 R-NUM-03：把 r-package statcheck 从 fallback 剔到 external/manual_run
 #       [改]2 R-NUM-04：fallback 去掉 submission-audit（图号脚本不解决 n 不一致）
 #       [改]3 R-IMG-05 / R-IMG-03：参数全部显式化（脚本默认与文档值不同，见 paths.yaml notes）
 #       [改]4 G1 边界：kp<50 只废 ORB 路径，不废 dHash 等独立证据（回归后修正）
-#       [改]5 R-FIG-01：补齐资产后恢复 primary，但把 scope 限定为"引用归集 + 人工对差"；
+#       [改]5 R-FIG-01：补齐资产后恢复 primary，但把 scope 限定为"引用归集 + 人工对差"
+#       [改]6 (2026-12-08 实测) G1.c/G1.d：新增 guardrails 段；R-IMG-01 gates 加 G1c；
+#             R-IMG-02 never 补整图级/相邻切片/kp 饱和；R-IMG-05 gates 由 [] 改 [G1, G1d]
+#       [改]7 (2026-12-08 实测) pipelines.full 第 2/3 步：pdfimages 裸抽 → 整页 300 dpi 渲染 +
+#             按图区裁切；新增 page_mapping（\f 切页 off-by-one 实测返工 6 min）
+#       [改]8 (2026-12-08 实测) 新增 ledger_contract：findings 必须显式存在、slot_status[] 逐 slot 留痕；
+#             lint 第 11 条覆盖度守恒，零结论时报告顶部与 lite 版必须显示覆盖度
+#       [改]9 (2026-12-08 实测) ORB 灰区队列改 orb-batch 批量 + 断点续跑（120 s 超时实测）
 #   - primary/fallback 不再写裸逻辑名，改指向 paths.yaml 的 asset id（跑前解析成真路径）。
 #
 # 约定：
@@ -18,7 +25,7 @@
 #                    （这是对打假卷"L1 不出报告"的落地口径：manual_checklist 默认 candidates，
 #                      补齐 L2 配方证据后可进 findings。判定交给 G3，不靠人记）
 
-version: 1.0
+version: 1.1
 unit: slot-route
 baseline: "01-打假卷.md §7 routing 草案 v0.1"
 
@@ -37,6 +44,13 @@ constants:
   panel_min_gutter: 6    # 必须显式传（脚本默认 18）
   panel_min_panel: 50    # 必须显式传（脚本默认 80）
   min_pdf_image_width: 500
+  # --- G1.c / G1.d（2026-12-08 COP1 实测后新增）---
+  adjacent_gap_tolerance: 2   # 同父图相邻切片：间隙 <= min_gutter_px + 2 → SAME-SOURCE-ADJACENT
+  adjacent_aspect_max: 8      # 长宽比 > 8 判窄条（热图列 124x1172 / 幼苗行 998x77）
+  adjacent_small_max: 200     # 同父图两块长边 <= 200 px → 小图元重复（实测 5 对 dHash<16 全是此类）
+  kp_max_features: 500        # 与 image_dup_orb.py --max-features 对齐
+  kp_saturation_min: 500      # kp >= 此值 → KP-SATURATED，matches 不作证据
+  orb_max_dim: 1024           # 与 --max-dim 对齐；整图级必查饱和
   decimal: {digits: 2, min_class: 8, min_distinct: 6, ratio: 3.0}
 
 # 参数漂移：上游脚本默认值 ≠ 打假卷文档值。必须显式传，不许依赖默认值。
@@ -51,6 +65,35 @@ param_drift:
     defaults: {pure_thresh: 0.30, mixed_thresh: 0.50}
     required: {pure_thresh: 0.20, mixed_thresh: 0.50}
     why: "0.20 是 Wang Ping Fig 2f 单例校准值；脚本默认 0.30 是通用值，不传就不是那套校准，免责标记也就失去意义"
+  - script: IA.image_dup_orb
+    defaults: {max_features: 500, max_dim: 1024}
+    required: {max_features: 500, max_dim: 1024}
+    why: "整图级比较时逐图 kp 被截到上限（实测 7 张主图全部 kp=500、21 对 9 对 ★★★ 全为假阳性）；参数不改，但必须配套 G1.d 饱和守卫"
+
+# 判别力守卫的可执行参数（详见 references/gates.md G1.c / G1.d）
+# 这四条是 2026-12-08 COP1 阴性对照实测后补的：原 G1 只管"图有没有纹理"，
+# 管不到"这两块图是不是同一张连续图切出来的"和"这个工具能不能用在这类图上"。
+guardrails:
+  G1c:
+    name: 同源相邻切片过滤
+    when: "G2 生成 pending_orb 队列之前（前置，不许事后降级）"
+    applies_to: [image.duplicate, image.geometric, image.local_region]
+    rules:
+      - "同父图 + x/y 两轴间隙 <= 2*panel_min_gutter + adjacent_gap_tolerance（默认 14 px）→ SAME-SOURCE-ADJACENT"
+      - "任一切片长宽比 > adjacent_aspect_max → SAME-SOURCE-ADJACENT"
+      - "同父图两块长边 <= adjacent_small_max（默认 200 px）→ 小图元重复，同上处理"
+    scope: "输入队列须同时含 dHash<16 强候选与 16–60 灰区；强候选原先直接进 findings，更危险"
+    on_hit: "写 candidates[]，source=kp_guard，note 带 SAME-SOURCE-ADJACENT；不进 ORB 队列"
+    entry: "python scripts/run_tool.py filter-adjacent --pairs <gray_pairs.txt> --out <filtered.json>"
+  G1d:
+    name: 适用域与 kp 饱和守卫
+    when: "决定 outputs_to 之前"
+    rules:
+      - "逐图 kp >= kp_saturation_min → KP-SATURATED，ORB matches 作废"
+      - "channel_check 只在荧光显微图上有效；非荧光面板 → OUT-OF-DOMAIN，标签不进 findings"
+    on_hit: "evidence.guard_status 落 ledger；该工具输出不得进 findings[]；lint 第 4 条复核"
+    entry: "python scripts/run_tool.py guard-kp --stdout <orb.txt> --max-features 500"
+    domain_entry: "python scripts/run_tool.py guard-domain --panels <dir> --out <domain.json>"
 
 enum:                    # 封闭枚举：14 个检测 slot + 1 个前置筛查
   - image.duplicate
@@ -81,7 +124,7 @@ routes:
     requires_env: [PIL, numpy]
     modes: [quick, full, defense]
     outputs_to: findings
-    gates: [G1, G2]
+    gates: [G1, G1c, G1d, G2]   # G1c 必须在 G2 生成队列之前跑
     evidence_level: L2
     gives: [dHash距离, aHash距离, 面板ID]
     params: "--strong 16 --similar 32；须先 panel_split 出子面板；先过 G1.b 平坦度（std≥3 且灰阶≥5）"
@@ -102,18 +145,22 @@ routes:
     requires_env: [cv2, numpy]
     modes: [quick, full, defense]
     outputs_to: findings
-    gates: [G1]
+    gates: [G1, G1c, G1d]
     evidence_level: L2
     gives: [ORB匹配数, orient(same|mirror), 逐图kp数]
-    params: "nfeatures=500, ratio=0.75, --strong 30 --weak 12, 含水平镜像描述子"
+    params: "nfeatures=500, ratio=0.75, --strong 30 --weak 12, 含水平镜像描述子；灰区批量走 orb-batch --resume"
+    precondition: "输入必须是 panel_split 切出的子面板；整图级比较先过 G1.d 饱和守卫"
     never:
       - "非等比拉伸（不在保证范围）"
       - "kp=0 的图（无判别力）"
       - "把 orient=same 当成未翻转的证明"
       - "非等比拉伸后仍按 L2 结论"
+      - "整图级（未经 panel_split）ORB 结果作为复用证据：拼版共享版式 + kp 被 max_features 截断，实测 21 对 9 对 ★★★ 全为假阳性"
+      - "同父图相邻切片 ORB 命中作为复用证据（G1.c 已前置过滤，实测 55–78 matches 全是切片伪影）"
+      - "kp 达到 max_features 上限（KP-SATURATED）仍引用 matches 或 orient"
     manual_review: true
     est: "2–8 s/对"
-    note: "实测 2026-12-05：orig vs rot90/flipH/rot180 → 381 matches，orient 正确区分"
+    note: "实测 2026-12-05：orig vs rot90/flipH/rot180 → 381 matches，orient 正确区分；2026-12-08 整图级反例见 guardrails.G1d"
 
   - id: R-IMG-03
     slot: image.local_region
@@ -165,16 +212,19 @@ routes:
     requires_assets: [IA.channel_check, IA.panel_split]
     requires_env: [PIL, numpy]
     modes: [quick, full, defense]
-    outputs_to: findings
-    gates: []
+    outputs_to: findings_if_quantified   # [改]6：仅荧光显微面板且带 G/B 数值才进 findings
+    gates: [G1, G1d]                     # [改]6：原为 []，无任何守门却直接出 L2
     evidence_level: L2
     gives: [子图G/B比值, 通道分类标签]
-    params: "--pure-thresh 0.20 --mixed-thresh 0.50（必显式传；脚本默认 0.30）"
+    params: "--pure-thresh 0.20 --mixed-thresh 0.50（必显式传；脚本默认 0.30）；先跑 guard-domain"
+    precondition: "面板须先过 G1.d 适用域判定：非荧光面板（箱线图/示意图/WB/热图/照片）标 OUT-OF-DOMAIN，只进 candidates[]"
     never:
       - "换仪器/换染料不重校阈值就套 0.20 / 0.5–0.9"
       - "不写'阈值仅单例校准'的免责标记"
+      - "对 OUT-OF-DOMAIN 面板的 G/B 标签写进 findings（实测 182 面板 136 个 blue+green，多数非荧光）"
+      - "把分类标签当成 L2 定量证据而不给 G/B 比值数值"
     manual_review: true
-    must_note: "阈值来自 Wang Ping Fig 2f 单例，未在本机重校"
+    must_note: "阈值来自 Wang Ping Fig 2f 单例，未在本机重校；仅适用于荧光显微图"
     est: "2–5 min/图"
 
   - id: R-IMG-06
@@ -390,6 +440,31 @@ routes:
     est: "10–20 min"
 
 # ============================================================
+# 页→图映射（[改]7，2026-12-08 COP1 实测返工 6 min 后补）
+# ============================================================
+page_mapping:
+  method: "用 pdftotext -bbox 的 page 属性定位图注所在页；不要用 pdftotext 文本按 '\\f' 切页"
+  why: "'\\f' 切页会多出一个空块导致 off-by-one，实测把 Fig4 / Fig7 的图裁成了正文段落"
+  verify: "图注页与 300 dpi 整页渲染图逐张核对：Figure 标题与图像是否同页；不一致就取前一/后一页复渲"
+  known_trap: "COP1/Cell：Fig4 caption 在 pdf p9 但图在 p8；Fig7 同理（图注在前一页末尾，图占下一整页）"
+  mapping_output: "figures/FigN_p<p>.png，文件名带 pdf 页码，供 panel_split 与 ledger.location.page 回指"
+
+# ============================================================
+# ledger 契约（[改]8；把"查不了"从散文升级为结构化数据）
+# ============================================================
+ledger_contract:
+  required_top_level: [schema_version, run, candidates, findings]
+  findings: "必须显式存在；0 条结论写 []。缺键 = 字段漏写，渲染器拒绝出报告（退出码 2）"
+  lint: "由 render_report.py 运行时回填，ledger 提交时不要求自带"
+  slot_status_required_when: "slots_skipped > 0 → 至少要有 slot_status[] 或 run.degraded[] 留痕；full 模式推荐两者都写"
+  slot_status:
+    item: "{slot, status, reason?, evidence_ref?}"
+    status_enum: [RUN, PARTIAL, UNAVAILABLE, NO_CAPABILITY, MISSING_ASSET, OPTIONAL_MISSING]
+    rule: "非 RUN 必须有 reason；len(slot_status) == counts.slots_planned（提供时）；lint 第 11 条复核"
+    why: "实测降级全写在 run.degraded 散文里，结论卡把 5 个 UNAVAILABLE 写成 4 个、6+1+8 对不上 14"
+  coverage_render: "零结论时 report-full 顶部与 report-lite 必须显示覆盖度摘要；'无'不等于'已排除'"
+
+# ============================================================
 # 流水线：三种模式下的调用顺序
 #   quick   = 单点质疑，10–20 min，只出 1 张 issue card
 #   full    = 全文体检，半天，出 ledger + report-full/lite
@@ -413,21 +488,26 @@ pipelines:
     precondition: "有 PDF；有源数据 XLSX 更好（没有则数字轨降级）"
     steps:
       - {order: 1, do: "取文", cmd: "pdftotext -layout paper.pdf paper.txt"}
-      - {order: 2, do: "筛图元（硬约束，不做会吐 1000+ 碎片）",
-         cmd: "pdfimages -list paper.pdf | awk 'NR>2 && $4>=500 {print $1,$2,$4\"x\"$5}'"}
-      - {order: 3, do: "按页抽图", cmd: "pdfimages -f <p> -l <p> -png paper.pdf panels/"}
+      - {order: 2, do: "筛图元（只用来定位页，不作为比对输入）",
+         cmd: "pdfimages -list paper.pdf | awk 'NR>2 && $4>=500 {print $1,$2,$4\"x\"$5}'",
+         note: "[改]7 图内坐标轴/标注是矢量文字，pdfimages 抽出的裸位图拼不回完整图"}
+      - {order: 3, do: "整页渲染 + 按图区裁切（不用 pdfimages 裸抽）",
+         cmd: "pdftoppm -r 300 -png -f <p> -l <p> paper.pdf pages/ ; 按图注坐标裁出 figures/FigN_p<p>.png",
+         note: "[改]7 必须做：与 prompts/任务1-打假.md §2、00-测试总规划.md §风险4 一致；页→图映射见 page_mapping"}
       - {order: 4, do: "切面板", route: [R-IMG-03]}
       - {order: 5, do: "dHash 全比", route: [R-IMG-01]}
-      - {order: 6, do: "ORB 只打灰区（16–60）+ kp 守卫", route: [R-IMG-02]}
+      - {order: 6, do: "G1.c 过滤 + ORB 只打灰区（16–60）+ kp 守卫（orb-batch --resume）", route: [R-IMG-02]}
       - {order: 7, do: "数字五扫", route: [R-NUM-01, R-NUM-02, R-NUM-05]}
       - {order: 8, do: "n 与 p 核对", route: [R-NUM-04, R-NUM-03]}
       - {order: 9, do: "引用与图号", route: [R-REF-01, R-FIG-01]}
       - {order: 10, do: "前置筛查补漏（可选）", route: [R-PRE-01]}
-      - {order: 11, do: "分级出报告", route: [], note: "lint 10 条 + report-full/lite"}
+      - {order: 11, do: "分级出报告", route: [], note: "schema 必填校验 + lint 11 条 + 覆盖度摘要 + report-full/lite"}
     stop_if:
       - "G1 命中（kp<50）→ 该图转人工，其余继续"
+      - "G1.c / G1.d 命中 → 该图对/该标签转 candidates，不进 findings，其余继续"
       - "G3 命中（L1 进 findings）→ 整份作废，回退重排"
       - "openpyxl 缺失 → 数字轨全部 UNAVAILABLE，报告顶部挂横幅"
+      - "slots_skipped > 0 但 ledger 无 slot_status[] / run.degraded[] → lint 11 FAIL，不许出报告"
 
   defense:
     precondition: "对方已指出具体一处（图号 / 数值 / 引文 / 结论）"

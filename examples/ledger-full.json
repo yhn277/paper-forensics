@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "run": {
     "run_id": "20261205-2245_nature2024",
     "mode": "full",
@@ -9,7 +9,7 @@
       "doi": "10.1038/s41586-024-07418-9",
       "authors": "（材料未提供完整作者列表）",
       "published": "2024",
-      "file": "C:/Users/20917/Desktop/Nature2024_OsCERK1-ubiquitin-brake_原文_s41586-024-07418-9.pdf",
+      "file": "./Nature2024_OsCERK1-ubiquitin-brake_原文_s41586-024-07418-9.pdf",
       "pages": 39
     },
     "started_at": "2026-12-05T22:45:00+08:00",
@@ -19,7 +19,7 @@
       {
         "name": "integrity-auditor",
         "version": "working copy",
-        "path": "C:/Users/20917/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools"
+        "path": "~/WorkBuddy/MCP与skill的智能体工作/skills-src/ai4s-skills/skills/integrity-auditor/forensics_tools"
       }
     ],
     "env": {
@@ -52,6 +52,14 @@
     "slots_skipped": 2,
     "manual": 4
   },
+  "slot_status": [
+    {"slot": "image.duplicate", "status": "RUN", "reason": null, "evidence_ref": "findings/image/dhash.txt"},
+    {"slot": "image.geometric", "status": "RUN", "reason": null, "evidence_ref": "findings/image/orb.txt"},
+    {"slot": "image.local_region", "status": "RUN", "reason": null, "evidence_ref": "panels/"},
+    {"slot": "figure.citation", "status": "RUN", "reason": null, "evidence_ref": "findings/ref/figure_refs.txt"},
+    {"slot": "num.decimal_signature", "status": "UNAVAILABLE", "reason": "论文未附 Source Data XLSX；人造数据只用于验证脚本链路，不构成本篇结论", "evidence_ref": "run.degraded[0]"},
+    {"slot": "num.unit_scale", "status": "UNAVAILABLE", "reason": "同上：magnitude_consistency 无 XLSX 输入", "evidence_ref": "run.degraded[0]"}
+  ],
   "candidates": [
     {
       "id": "C-001",

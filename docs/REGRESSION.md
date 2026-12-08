@@ -1,4 +1,4 @@
-# 回归结果与能力边界（paper-forensics v1.1）
+# 回归结果与能力边界（paper-forensics v1.2 · 含 COP1 阴性对照）
 
 > 运行日期：2026-12-05 · 本机：Windows / Python 3.13.14 / poppler 25.02.0 / cv2 5.1.0
 > 所有报告在 `samples/` 下，可直接双击打开（单文件、无外链、离线可看）。
@@ -97,3 +97,53 @@
 | **存疑标签** | `kp<150`、`kp_status=NO-DISCRIMINATIVE-POWER`、`human_judgement_required` 的条目，标题旁固定挂 **（存疑，需人工判断）**；TOC 子项也标"存疑"。宁可错杀，不许漏标。 | `render_report.py:needs_flag()`；lint 第 4 条强制 |
 
 设计意图一句话：**能分析的分析；分析不了的，把材料原样摊开，判断权交读者。** 我们只对"我们给出的数"负责，不对"我们没能力看的东西"背书。
+
+---
+
+## 六、v1.2 阴性对照：COP1 / Cell（2026-12-08，full 模式）
+
+**论文**：Zeng et al., *COP1 is a temperature-responsive switch in Arabidopsis*, Cell (2027) in-press, doi:10.1016/j.cell.2026.10.036，40 页校样。
+**环境**：`check_env.py` PASS（OK=22 / DEGRADED=1 / OPTIONAL_MISSING=1），Python 3.13.14、poppler 25.02.0、cv2 5.1.0；R + statcheck 未装。
+**结果**：full 跑通，约 25 min；`report-full.html` 1.6 MB（7 张原图内嵌）、`report-lite.html` 11 KB、lint 10 条全 PASS、**0 条 L2 结论**、4 条人工复查全挂「存疑，需人工判断」。报告结论本身合规，问题出在门禁没拦住、覆盖度没人核。
+
+### 6.1 覆盖度（这次实测最该看的一列）
+
+| 项 | 数值 |
+|---|---|
+| 14 个 slot | 6 完全执行 + 1 半执行（`image.local_region` 只切面板、未圈 ROI）+ 7 未执行 |
+| 未执行原因 | 无源数据 XLSX（4）、R/statcheck 未装（1）、`primary: null` 无算法（2：条带级 / 拼接） |
+| 人工复查 | 4 条（相邻切片、WB 条带、背景拼接、局部 ROI），7 张原图内嵌 |
+| 定量底数 | 全文 202,774 B / 2,524 行；内嵌位图 240 个（≥500 px 127 个）；7 主图 → 182 子面板；dHash 16,471 对；整图 ORB 20 对；DOI 48 个解析 43 个 |
+
+**两处原始 stdout 与结论卡不一致**（复核以 stdout 为准）：
+- `dhash_all.txt` 实际 **16,471 对**（182 选 2），其中 `dHash<16` **5 对**（3/5/9/14/15，全是 Fig 3 内重复小图元）、`16–60` 164 对；结论卡记成 16,452 对 / `<16 = 0`。
+- `orb_figures.txt` 实际 **20 对**（不是 21），9 对 ★★★；结论卡记 21 对。
+
+→ 这正是"降级原因只写在散文里"的代价：v1.1 起用 `slot_status[]` 结构化留痕，数字不再靠人手抄。
+
+### 6.2 四个「假装在干活」的场景（都已被 v1.1 拦住）
+
+| # | 现象 | 实测数字 | v1.1 修法 |
+|---|---|---|---|
+| 1 | 整图级 ORB 在 7 张无关主图间狂报 ★★★ | 逐图 kp 全 = 500（`max_features` 上限），20 对里 9 对 ★★★（43%） | G1.d `KP-SATURATED`；R-IMG-02 `never` 补"整图级不作证据" |
+| 2 | `channel_check` 对非荧光面板贴通道标签 | 182 面板 136 个 `blue+green`；域判定 156 个 `OUT-OF-DOMAIN`（86%） | R-IMG-05 `gates: []` → `[G1, G1d]`，`outputs_to: findings_if_quantified` |
+| 3 | `panel_split` 纵切连续图，相邻切片必然高 ORB | Fig 3B 热图列 124 px、幼苗行间隙 9 px；5 对命中 55–78 matches 全是伪影；150 对灰区 ORB 花 202 s 且被 120 s 超时 SIGTERM 打断 | G1.c 前置过滤：169 对（5 强 + 164 灰区）→ 拦下 79 对，队列降到 90 对 |
+| 4 | 零结论时 lint 10 条空集真值全 PASS | 8 个 slot 没跑，报告只写四个"无" + 一行横幅 | lint 第 11 条覆盖度守恒 + `slot_status[]` + full/lite 覆盖度摘要 |
+
+### 6.3 另外两处工程问题
+
+- **页→图映射**：`pdftotext` 按 `\f` 切页 off-by-one，Fig4/Fig7 首轮裁成正文段落，返工 6 min；且 `pdfimages` 裸抽拼不回矢量坐标轴/标注（测试 prompt 与 00 规划已写明，skill 文档没同步）。v1.1 把 `pipelines.full` 第 2/3 步改成 `pdftoppm -r 300` 整页渲染 + 按图区裁切，新增 `page_mapping`（用 `pdftotext -bbox` 的 page 属性）。
+- **ledger 契约**：实测 `ledger.json` 缺 schema 必填的 `findings` 键，`render_report.py` 只用 `.get()`，照样出 1.6 MB 报告；结论卡"字段拼错即整份不写盘"的判断是反的。v1.1 渲染前先 `validate_schema()`，缺键退出 2；`lint` 从 `required` 移除（它是渲染器回填产物）。
+
+### 6.4 修完后的回归验证（本机实跑）
+
+| 检查 | 结果 |
+|---|---|
+| `render_report.py --ledger <实测 ledger> --lint-only` | 缺 `findings` → 退出码 2，未写 HTML ✅ |
+| `examples/ledger-full.json` / `quick.json` | 11 条 lint 全 PASS；full 渲染出覆盖度区 + lite「本次覆盖」段 ✅ |
+| `run_tool.py filter-adjacent`（实测 169 对） | 拦 79 / 留 90；5 对 `<16` 强候选全部拦下 ✅ |
+| `run_tool.py guard-kp`（实测整图 ORB） | 7/7 图 kp 饱和 → `NO-DISCRIMINATIVE-POWER`，退出码 3 ✅ |
+| `run_tool.py guard-domain`（实测 182 面板） | 荧光 26 / 越域 156 / 未知 0 ✅ |
+| `run_tool.py parse-*` | ORB 20 对 / dHash 16,471 对，与原始 stdout 一致 ✅ |
+
+**一句话**：这次实测没有找出论文的疑点，但找出了 skill 的四个洞；v1.1 把它们全部变成硬门禁，而不是靠"下次注意"。阴性对照的价值就在于：**0 条结论时，才最容易把没查的当成查过了。**
