@@ -1,12 +1,13 @@
 # paper-forensics
 
-**论文打假取证总则** · v1.3.0
+**论文打假取证总则** · v1.4.0
 
-> v1.3.0（2026-12-09）：第三次实测（同篇论文）发现 v1.2 的 G5 在批量路径上**没接线**——
-> `orb-batch` 只读 stdout，而外部脚本把 `could not load` 写 stderr，`LOAD_FAILED` 恒为 0。
-> 本版修：stderr 合并、补漏去重、`guard-domain` 加暗背景判据（拦下酵母平板照片）、
-> `channel_check` 降为 `candidates_only`、**run_dir 必须纯 ASCII**（poppler 与 cv2 同病）。
-> v1.1 见 `docs/REGRESSION.md` §六，v1.2 见 §七，v1.3 见 §八。
+> v1.4.0（2026-12-09）：第四次实测挖出一个比「覆盖率」更底层的问题——
+> `image_dup_orb.py` 的 `matches` **不对称**：同一对图正向 56、反向 0，结果取决于文件名顺序。
+> 本版：`orb-batch` 默认**双向匹配**取 max；`coverage` 拆成 `input_covered / output_pairs /
+> below_threshold`；`fetch_deps` 用 `must_files` 校验坏副本；域判据补正负样本验证
+> （spread 36 vs 26 分不开，`dark_ratio` 0.86 vs 0 才分得开）。
+> v1.1 见 §六，v1.2 见 §七，v1.3 见 §八，v1.4 见 §九。
 
 给一篇已发表论文，按 slot 路由调度 `integrity-auditor` 等 skill 的取证脚本，
 产出**带定量证据**的 HTML 质疑材料。三种模式：`quick` 单点质疑 / `full` 全文体检 / `defense` 应诉自证。
@@ -185,6 +186,17 @@ paper-forensics/
 
 **会给出假安全感**（更要紧）：kp=0 的 ORB 静默通过、dHash>60 当独立、空白图 dHash=0 当强复用、panel_split 只切 1 块、没跑却写"无异常"。
 
+### v1.4 新增：`matches` 不对称（同篇论文第四次实测，2026-12-09）
+
+| 现象 | 成因 | v1.4 处置 |
+|---|---|---|
+| 同一对图 matches 56 ↔ 0 | `match_pair` 以第一个参数为查询；`orb-batch` 按文件名排序 | 默认**双向**（正序+逆序取 max）；`--one-way` 结论只能写「不少于」 |
+| `coverage.compared=94/94` 看着全比较 | 输入覆盖 ≠ 有判定输出 | 拆成 `input_covered / output_pairs / below_threshold` |
+| 坏 `_deps` 被当成「已存在」 | `fetch_deps` 只校验 1 个文件 | `must_files` 清单 + 非空校验；dry-run 显示「部分缺失」 |
+| 域判据只有方向、没有证据 | 缺正样本 | 合成正负样本：spread 36.0 vs 25.9 分不开，`dark_ratio` 0.859 vs 0.000 才分得开 |
+
+**一句话**：`matches` 是查询方向的函数，不是相似度。
+
 ### v1.3 新增：把 G5 接到批量路径上（同篇论文第三次实测，2026-12-09）
 
 | 现象 | 成因 | v1.3 处置 |
@@ -224,7 +236,7 @@ paper-forensics/
 **不等于论文清白**——14 个 slot 只执行 6 个、8 个因无 XLSX / R 未装 / 无算法 / 无 ROI 未执行，
 4 项转人工复查（7 张原图内嵌）。v1.1 起报告强制列覆盖度，别再把"无"读成"已排除"。
 
-完整回归与边界见 `docs/REGRESSION.md`（v1.1 在 §六，v1.2 在 §七，v1.3 在 §八）。
+完整回归与边界见 `docs/REGRESSION.md`（v1.1 §六 / v1.2 §七 / v1.3 §八 / v1.4 §九）。
 
 ## 参考
 

@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.3.0
+version: 1.4.0
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给一篇已发表论文做发表后质疑：按 14 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
@@ -92,6 +92,9 @@ quick / defense 不自动装环境。
 - **退出码不是结论。** `image_dup.py` 恒返回 0；`image_dup_orb.py` 有 flag 才返回 1。只读 stdout。
   要在无头队列里拿稳定作业状态，用 `python scripts/run_tool.py`（解析 stdout → JSON → 稳定退出码；
   `orb-batch --resume` 支持断点续跑，避开 120 s 超时）。
+- **`matches` 不对称。** `image_dup_orb.py` 以第一个参数为查询：同一对图 (kp148, kp3)
+  正向 56、反向 0。`orb-batch` 默认双向取 max；`--one-way` 的结论只能写「不少于 N」，
+  报告里写 matches 必须同时写两侧 kp。
 - `primary: null` 的 route 一律 `manual_checklist`，产出进 `candidates[]`（除非补齐 L2 配方证据）。
 
 ## 六、文件地图

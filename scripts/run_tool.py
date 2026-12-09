@@ -121,7 +121,7 @@ def parse_orb(txt: str) -> dict:
             "kp_min": min(kp.values()) if kp else None,
             "kp_max": max(kp.values()) if kp else None,
             "load_failed": load_failed, "n_load_failed": len(load_failed),
-            "status": status}
+            "status": status, "passes": 1}
 
 
 def parse_dhash(txt: str) -> dict:
@@ -429,7 +429,7 @@ def stage_ascii_root(root: Path) -> tuple[Path, Path | None]:
     return dst, tmp
 
 
-def _orb_call(files: list[Path], tool: Path, args) -> dict:
+def _orb_once(files: list[Path], tool: Path, args) -> dict:
     """调一次外部 ORB 脚本，返回 parse_orb 结果；超时/异常抛 RuntimeError。
 
     必须把 stderr 一起送进 parse_orb：`image_dup_orb.py:161` 把
@@ -447,6 +447,55 @@ def _orb_call(files: list[Path], tool: Path, args) -> dict:
     except Exception as e:
         raise RuntimeError(f"调用失败：{e}") from e
     return parse_orb((r.stdout or "") + "\n" + (r.stderr or ""))
+
+
+def _pair_key(p: dict) -> frozenset:
+    """统一按 basename 配对：脚本 stdout 可能是绝对路径，wanted 是 basename。"""
+    return frozenset((Path(p["a"]).name, Path(p["b"]).name))
+
+
+def _merge_orb(a: dict, b: dict) -> dict:
+    """正序 / 逆序两次结果合并：同一对取 matches 最大的一条。
+
+    `image_dup_orb.py:match_pair` 是「以第一个参数为查询」的不对称实现：
+    同一对图 (kp148, kp3) 正向 56、反向 0。不双向跑，matches 就取决于文件名排序，
+    同一批数据换个命名就换个结论（2026-12-09 实测 56 → 0）。
+    """
+    best: dict[frozenset, dict] = {}
+    for p in (a["pairs"] + b["pairs"]):
+        k = _pair_key(p)
+        if k not in best or p["matches"] > best[k]["matches"]:
+            best[k] = p
+    pairs = list(best.values())
+    kp = dict(a["kp"])
+    kp.update(b["kp"])
+    flagged = [p for p in pairs if p["flag"] and "weak" not in p["flag"].lower()]
+    failed = list(dict.fromkeys(a["load_failed"] + b["load_failed"]))
+    if failed:
+        status = "LOAD_FAILED" if not pairs else "PARTIAL"
+    elif not kp and not pairs:
+        status = "NO_INPUT"
+    else:
+        status = "OK"
+    return {"kp": kp, "pairs": pairs, "n_pairs": len(pairs),
+            "flagged": flagged, "n_flagged": len(flagged),
+            "kp_min": min(kp.values()) if kp else None,
+            "kp_max": max(kp.values()) if kp else None,
+            "load_failed": failed, "n_load_failed": len(failed),
+            "status": status, "passes": a.get("passes", 1) + b.get("passes", 1)}
+
+
+def _orb_call(files: list[Path], tool: Path, args) -> dict:
+    """默认双向：正序 + 逆序各跑一次，合并取 matches 最大。
+
+    `matches` 是查询方向的函数，不是对称度量。单次运行只能说明「不少于这个数」；
+    确认复用必须双向。`--one-way` 可以关掉（省一半时间，但结论要按「不少于」写）。
+    """
+    forward = _orb_once(files, tool, args)
+    if getattr(args, "one_way", False) or len(files) < 2:
+        return forward
+    backward = _orb_once(list(reversed(files)), tool, args)
+    return _merge_orb(forward, backward)
 
 
 def cmd_orb_batch(args) -> int:
@@ -570,7 +619,10 @@ def cmd_orb_batch(args) -> int:
         unresolved = sorted(wanted - compared, key=lambda s: sorted(s))
         hit = [p for p in unique if pair_key(p) in wanted]
         flagged = [p for p in hit if p["flag"] and "weak" not in p["flag"].lower()]
-        cov = {"requested": len(wanted), "compared": len(wanted & compared),
+        cov = {"requested": len(wanted),
+               "input_covered": len(wanted & compared),
+               "output_pairs": len(hit),
+               "below_threshold": len(wanted & compared) - len(hit),
                "missing": len(unresolved),
                "missing_pairs": [sorted(x) for x in unresolved[:20]]}
         out_json({"n_chunks": len(chunks), "n_targets": len(targets),
@@ -578,15 +630,19 @@ def cmd_orb_batch(args) -> int:
                   "n_pairs_returned_raw": len(collected),
                   "n_duplicates": len(collected) - len(unique),
                   "n_pairs_requested": len(wanted),
-                  "n_pairs_compared": cov["compared"],
+                  "n_pairs_compared": cov["input_covered"],
                   "coverage": cov,
+                  "bidirectional": not getattr(args, "one_way", False),
+                  "orb_passes": 1 if getattr(args, "one_way", False) else 2,
                   "n_load_failed": load_failed,
                   "flagged": flagged, "n_flagged": len(flagged),
                   "pairs": hit, "done_chunks": done,
                   "status": "PARTIAL" if (unresolved or load_failed) else "OK"}, args.out)
-        brief(f"orb-batch：目标 {len(wanted)} 对，已比较 {cov['compared']} 对，"
+        brief(f"orb-batch：目标 {len(wanted)} 对，输入覆盖 {cov['input_covered']} 对"
+              f"（有输出 {cov['output_pairs']} / 低于阈值 {cov['below_threshold']}），"
               f"未比较 {len(unresolved)} 对，加载失败 {load_failed} 张，"
-              f"输出 {len(unique)} 对（去重 {len(collected) - len(unique)}），flag {len(flagged)} 对")
+              f"输出 {len(unique)} 对（去重 {len(collected) - len(unique)}），flag {len(flagged)} 对"
+              + ("，双向" if not getattr(args, "one_way", False) else "，单向（matches 只能当“不少于”）"))
         if load_failed:
             brief("✗ 有图加载失败：结果不完整，不得当作“无命中”")
             return 2
@@ -654,6 +710,8 @@ def main() -> int:
     p.add_argument("--out")
     p.add_argument("--state")
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--one-way", action="store_true",
+                   help="只跑正序（省一半时间；matches 会因参数顺序偏低，只能当“不少于这个数”）")
     p.add_argument("--chunk-size", type=int, default=12)
     p.add_argument("--strong", type=int, default=30)
     p.add_argument("--weak", type=int, default=12)

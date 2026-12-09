@@ -253,3 +253,55 @@
 
 **一句话**：v1.1 让「没查的 slot」可见，v1.2 让「没跑成的调用」可见，
 v1.3 才让「可见」这件事在**批量路径**上也成立。
+
+---
+
+## 九、v1.4 第四次实测：matches 不对称（2026-12-09，full 模式）
+
+同一篇论文、同一 full 模式，用 GitHub Release v1.3.0 重跑。v1.3 三项全部生效，
+但报告里「覆盖率语义」的指控引出了一个更底层的问题。
+
+### 9.1 v1.3 三项复核
+
+| 项 | 判定 | 证据 |
+|---|---|---|
+| stderr 合并 | 修好 | 坏图实验 `exit 2 / PARTIAL / load_failed=2` |
+| 去重 | 修好 | `returned=6 / raw=8 / dup=2`，`flag=0` 为唯一对数 |
+| 暗背景 | 修好 | 酵母平板 `dark_ratio=0.0` → OUT；FLUORESCENCE 1→0 |
+
+### 9.2 指控与归因修正
+
+报告说「`coverage.compared=94/94` 是输入成员关系，不是判定结果」。复现后确认差异存在，
+但归因不对：不是 `mark_compared` 把输入当判定，而是 **`matches` 本身不对称**。
+
+实测（同一对图）：
+
+```
+正向 a(kp=148) b(kp=3)  →  56 matches / mirror / ★★★
+反向 b(kp=3)  a(kp=148) →  0（连输出行都没有）
+```
+
+`image_dup_orb.py:match_pair` 用 `knnMatch(des_a, des_b)`，**以第一个参数为查询**。
+`orb-batch` 按文件名排序传图，`Fig3_p6_panel_036`（kp3）排在 `Fig4_p8_panel_017`（kp148）前，
+所以 kp3 成了查询方，56 被压成 0。
+
+### 9.3 v1.4 的修法与回归
+
+| 修法 | 回归结果 |
+|---|---|
+| `orb-batch` 默认双向（正序+逆序取 max） | 51 图批量：单向 `output_pairs=0 / flagged=0`；双向 `output_pairs=1 / flagged=1`，争议对 (56, mirror) 出现 ✅ |
+| `coverage` 拆三字段 | `input_covered=94 / output_pairs=1 / below_threshold=93 / missing=0` ✅ |
+| `fetch_deps` 加 `must_files` | dry-run 能显示「部分缺失」；坏 `_deps` 不再被当「已存在」✅ |
+| 域判据正负样本 | 荧光风 `dark=0.859/spread=36.0` → FLUORESCENCE；平板风 `dark=0.000/spread=25.9` → OUT ✅ |
+
+### 9.4 三个需要记住的边界
+
+- **`matches` 只能当「不少于」**：双向取 max 解决顺序依赖，但不解决「kp 低的一侧凑噪声」。
+  一侧 kp<50 时整个 matches 作废（G1.a），这是 v1.1 就有的守卫，本轮再次证明必要。
+- **`fetch_deps` 的 dry-run 不等于拉取**：v1.3 报告把 dry-run 的 exit 0 当成「拉取成功」，
+  实际 `_deps` 只有目录没有文件。v1.4 的 dry-run 会标「部分缺失」，但**永远要看 `--yes` 的输出**。
+- **`coverage` 三个数各有含义**：`input_covered` 是「进过比较」，`output_pairs` 是「有 ≥weak 输出」，
+  `below_threshold` 是「比了但没到阈值」。三者都不是「判定为无复用」。
+
+**一句话**：v1.1 查「有没有 slot」，v1.2 查「调用成没成」，v1.3 查「批量路径接没接」，
+v1.4 查「这个数本身是不是稳定的」。

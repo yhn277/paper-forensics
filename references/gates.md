@@ -185,6 +185,26 @@ while read -r a b d; do
 done < "$RUN/gray_pairs.txt"
 ```
 
+**`matches` 不是对称度量（2026-12-09 实测）**
+
+`image_dup_orb.py:match_pair` 用 `knnMatch(des_a, des_b)`，**以第一个参数为查询**。
+同一对图 (kp148, kp3)：正向 56 matches，反向 0。`orb-batch` 按文件名排序传图，
+所以单次运行的 `matches` 取决于命名顺序——同一批数据改个文件名就换个结论。
+
+- `orb-batch` **默认双向**（正序 + 逆序各跑一次，取 max），`--one-way` 可关闭；
+- 单向结果只能写「不少于 N」，不能写「只有 N」；
+- 报告里写 matches 必须同时写两侧 kp（kp 低的一侧说明匹配是噪声凑出来的）。
+
+**域判据的方向验证（合成样本，2026-12-09）**
+
+| 样本 | dark_ratio | spread | 判定 |
+|---|---|---|---|
+| 荧光风（黑底 + 绿通道亮斑） | **0.859** | 36.0 | FLUORESCENCE ✅ |
+| 平板风（米白底 + 彩色菌落） | **0.000** | 25.9 | OUT-OF-DOMAIN ✅ |
+
+两者 spread 几乎相同（36.0 vs 25.9），**只有 dark_ratio 能分开**。这解释了为什么 v1.2 只看
+spread 会把酵母平板判成荧光——不是阈值松，是判据维度不够。
+
 ---
 
 ## G3 · 双数组隔离

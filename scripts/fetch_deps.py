@@ -38,12 +38,23 @@ from pathlib import Path
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 
 # repo / 目标子目录 / sparse 路径（None=全量浅克隆）/ 验证文件（相对目标子目录）
+# must_files：关键文件清单。只看 1 个 verify 会把「partial clone 没拉全」误判成已存在
+# （2026-12-09 实测：forensics_tools/ 空目录、verify 文件缺失，但上层目录在）。
 DEPS = [
     {
         "key": "IA", "name": "integrity-auditor",
         "repo": "https://github.com/ai4s-research/ai4s-skills.git",
         "subdir": "ai4s-skills", "sparse": ["skills/integrity-auditor"],
         "verify": "skills/integrity-auditor/forensics_tools/image_dup_orb.py",
+        "must_files": [
+            "skills/integrity-auditor/forensics_tools/image_dup.py",
+            "skills/integrity-auditor/forensics_tools/image_dup_orb.py",
+            "skills/integrity-auditor/forensics_tools/panel_split.py",
+            "skills/integrity-auditor/forensics_tools/channel_check.py",
+            "skills/integrity-auditor/forensics_tools/decimal_match.py",
+            "skills/integrity-auditor/forensics_tools/magnitude_consistency.py",
+            "skills/integrity-auditor/forensics_tools/xlsx_aggregate_consistency.py",
+        ],
         "why": "图片/数字取证执行器（7 个 forensics_tools 脚本）",
     },
     {
@@ -72,6 +83,10 @@ DEPS = [
         "repo": "https://github.com/Boom5426/Nature-Paper-Skills.git",
         "subdir": "Nature-Paper-Skills", "sparse": ["skills/core/submission-audit"],
         "verify": "skills/core/submission-audit/scripts/check_figure_refs.py",
+        "must_files": [
+            "skills/core/submission-audit/SKILL.md",
+            "skills/core/submission-audit/scripts/check_figure_refs.py",
+        ],
         "why": "图号引用归集（L2，不判存在性）",
     },
 ]
@@ -100,8 +115,18 @@ def pick_root(arg: str | None) -> Path:
 
 
 def state(dep: dict, root: Path) -> tuple[Path, bool]:
+    """目录在 + verify 与 must_files 全部存在且非空，才算已就位。"""
     target = root / dep["subdir"]
-    return target, (target / dep["verify"]).is_file()
+    files = [dep["verify"]] + list(dep.get("must_files") or [])
+    ok = all((target / f).is_file() and (target / f).stat().st_size > 0 for f in files)
+    return target, ok
+
+
+def missing_files(dep: dict, root: Path) -> list[str]:
+    target = root / dep["subdir"]
+    files = [dep["verify"]] + list(dep.get("must_files") or [])
+    return [f for f in files
+            if not ((target / f).is_file() and (target / f).stat().st_size > 0)]
 
 
 def print_plan(root: Path) -> None:
@@ -115,7 +140,11 @@ def print_plan(root: Path) -> None:
     print("-" * 96)
     for d in DEPS:
         target, ok = state(d, root)
-        print(f"{d['key']:<6}{d['name']:<32}{'已存在' if ok else '待拉取':<12}{d['repo']}")
+        status = "已存在" if ok else ("部分缺失" if target.exists() else "待拉取")
+        print(f"{d['key']:<6}{d['name']:<32}{status:<12}{d['repo']}")
+        if not ok and target.exists():
+            miss = missing_files(d, root)
+            print(f"{'':<6}└ 缺 {len(miss)} 个关键文件（首个：{miss[0] if miss else '?'}）")
         if d["sparse"]:
             print(f"{'':<6}└ sparse: {', '.join(d['sparse'])}（避免整仓下载）")
     print("-" * 96)
@@ -165,7 +194,12 @@ def clone_one(dep: dict, root: Path, force: bool) -> tuple[bool, str]:
             return False, f"sparse-checkout 失败：{out2.strip().splitlines()[-1] if out2.strip() else ''}"
 
     _, ok = state(dep, root)
-    return (True, "已拉取") if ok else (False, "clone 成功但验证文件缺失")
+    if ok:
+        return True, "已拉取"
+    miss = missing_files(dep, root)
+    return False, (f"clone 成功但 {len(miss)} 个关键文件缺失/为空（首个：{miss[0] if miss else '?'}）；"
+                   f"可能是 partial clone（--filter=blob:none）没拉全，"
+                   f"试 --force 重拉，或 git -C {target} checkout -- .")
 
 
 def main() -> int:
