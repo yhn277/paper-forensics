@@ -509,6 +509,14 @@ def pairs_fingerprint(pairs: list[dict]) -> str:
     return hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
 
 
+def file_fingerprint(p: Path) -> str:
+    """外部脚本的内容指纹：换了版本就不许复用旧 state（只认 pairs 不够）。"""
+    try:
+        return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+    except Exception:
+        return "unreadable"
+
+
 def cmd_orb_batch(args) -> int:
     """分块调外部 image_dup_orb.py，状态文件支持断点续跑。
 
@@ -528,6 +536,7 @@ def cmd_orb_batch(args) -> int:
 
     wanted = {frozenset((Path(p["a"]).name, Path(p["b"]).name)) for p in pairs}
     fp = pairs_fingerprint(pairs)
+    tf = file_fingerprint(tool)
     root, tmp_root = stage_ascii_root(Path(args.panels))
     try:
         imgs = sorted({q for q in root.rglob("*") if q.is_file()
@@ -560,15 +569,17 @@ def cmd_orb_batch(args) -> int:
         if state_path and state_path.is_file() and args.resume:
             try:
                 st = json.loads(state_path.read_text(encoding="utf-8"))
-                if st.get("pairs_fingerprint") == fp:
+                old_pf, old_tf = st.get("pairs_fingerprint"), st.get("tool_fingerprint")
+                if old_pf == fp and old_tf == tf:
                     done = st.get("done_chunks", {})
                     collected = st.get("pairs", [])
                     compared = {frozenset(x) for x in st.get("compared", [])}
-                    brief(f"断点续跑：指纹 {fp} 匹配，已完成 {len(done)}/{len(chunks)} 块，"
+                    brief(f"断点续跑：指纹匹配（pairs {fp} / tool {tf}），"
+                          f"已完成 {len(done)}/{len(chunks)} 块，"
                           f"缓存 {len(collected)} 对 / 已比较 {len(compared)} 对")
                 else:
-                    brief(f"state 指纹不匹配（旧 {st.get('pairs_fingerprint') or '无'} / 新 {fp}）"
-                          "→ 丢弃缓存，从头跑")
+                    brief(f"state 指纹不匹配（旧 pairs {old_pf or '无'} / 新 {fp}；"
+                          f"旧 tool {old_tf or '无'} / 新 {tf}）→ 丢弃缓存，从头跑")
             except Exception as e:
                 brief(f"state 读不了，从头跑：{e}")
 
@@ -577,7 +588,7 @@ def cmd_orb_batch(args) -> int:
                 return
             state_path.parent.mkdir(parents=True, exist_ok=True)
             state_path.write_text(json.dumps(
-                {"pairs_fingerprint": fp,
+                {"pairs_fingerprint": fp, "tool_fingerprint": tf,
                  "n_requested": len(wanted), "done_chunks": done, "pairs": collected,
                  "compared": [sorted(x) for x in compared]},
                 ensure_ascii=False, indent=2), encoding="utf-8")
