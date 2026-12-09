@@ -198,3 +198,58 @@
   报告不许写「图号齐全」。
 
 **一句话**：v1.1 让「没查的 slot」可见，v1.2 让「没跑成的调用」可见。两者合起来，报告才敢说"这次到底查了什么"。
+
+---
+
+## 八、v1.3 第三次实测：G5 没接线（2026-12-09，full 模式）
+
+同一篇论文、同一 full 模式，用 GitHub Release v1.2.0 重跑。v1.2 的七项改进里五项修好、两项部分，
+但执行者用两张坏图做受控实验，证明了最要命的一条：**G5 的 `LOAD_FAILED` 在批量路径上是死代码**。
+
+### 8.1 v1.2 七项复核
+
+| 改进点 | 判定 | 证据 |
+|---|---|---|
+| G1.c | 修好 | 173 → 94 留 / 79 拦；5/5 强候选全拦 |
+| G1.d 饱和 | 修好 | 整图 7/7 `kp=500` 作废 |
+| G1.d 适用域 | 部分 | 178 越域被拦，但唯一放行面板是酵母平板照片 |
+| schema | 修好 | 删 `findings` → exit 2 |
+| 覆盖度 | 修好 | 14 条 = planned；2/5/7 措辞 |
+| ASCII 暂存 | 修好 | 51/51 可读；直接调脚本同批全灭 |
+| 跨块补漏 | 修好 | 94/94，`missing=0` |
+| 失败态 | **部分** | 三个子命令 exit 2；`orb-batch` 坏图实验 exit 0 |
+
+### 8.2 死代码的成因
+
+`image_dup_orb.py:161` 把 `could not load ... (cv2.imread returned None)` 写到 **stderr**，
+`run_tool.py:_orb_call()` 只把 `r.stdout` 传给 `parse_orb()`。所以：
+
+- 正常路径（图都能读）：stderr 无内容，行为正确；
+- 坏图路径：`n_load_failed` 恒为 0，`status` 恒为 OK，`coverage.missing` 也是 0。
+
+受控实验（两张 `not a png`）：`exit=0 / status=OK / n_load_failed=0 / coverage={1,1,0}`。
+这与「两张图比过了、没命中」完全同形——正是 G5 要修的原始病症。
+
+### 8.3 v1.3 的修法与回归
+
+| 修法 | 回归结果 |
+|---|---|
+| `_orb_call` 合并 stdout+stderr | 两张坏图 → `load_failed=2`、`status=PARTIAL`、**exit 2** ✅ |
+| 输出前按 `pair_key` 去重 | 干净跑 6 对、`n_duplicates=0`；resume 叠加不再翻倍 ✅ |
+| `guard-domain` 加暗背景判据 | 酵母平板 `dark_ratio=0.0` → OUT-OF-DOMAIN；183 面板 0 可用（论文确无荧光图）✅ |
+| `R-IMG-05.outputs_to` 降为 `candidates_only` | 域判定再错，标签也进不了 findings ✅ |
+| run_dir 纯 ASCII 硬约束 | SKILL.md 第 0 步 + gates.md 陷阱第 7 条 ✅ |
+| lint 表头 / 页脚标注空集真值 | 零结论时明写「1–10 为空集真值」✅ |
+| `install_deps.py --with-r` | 只打印 R + statcheck 安装计划，不执行 ✅ |
+
+### 8.4 两个反向发现
+
+- **`--resume` 的 state 可能污染**：v1.2 结论卡里「最接近的一条：ORB matches=56」在 v1.3 干净跑里
+  没有复现（本次 6 对输出、0 flag）。差异来自 state 缓存：两次输入的对数相同（94）时，旧 `pairs`
+  会被复用。建议 v1.4 给 state 加输入指纹（pairs 文件 sha256），不匹配就清空。
+- **`pdftotext -bbox` 也读不了中文路径**：v1.2 实测里它写 `_run/任务1-打假-v12/` 直接
+  `I/O Error, exit 2`，靠人工改到 `C:/pf_tmp_bbox` 再复制回来。poppler 与 cv2 是同一个病根，
+  所以 v1.3 把「run_dir 必须纯 ASCII」提到启动第 0 步。
+
+**一句话**：v1.1 让「没查的 slot」可见，v1.2 让「没跑成的调用」可见，
+v1.3 才让「可见」这件事在**批量路径**上也成立。

@@ -121,22 +121,36 @@ PY
 
 ---
 
-## G1.d · 适用域与 kp 饱和守卫（2026-12-08 新增）
+## G1.d · 适用域与 kp 饱和守卫（2026-12-08 新增，2026-12-09 收紧）
 
 **判定式 A（KP-SATURATED）**：逐图 `kp >= max_features`（默认 500）→ ORB 特征被 `--max-dim` / `nfeatures` 截断，
 `matches` 不再单调反映内容重合度。**该次 ORB 结果作废**，标 `KP-SATURATED`，整图级比较尤其必查。
 实测：7 张主图逐图 kp 全为 500（上限），21 对里 9 对 ★★★，全部为假阳性。
 
 **判定式 B（OUT-OF-DOMAIN）**：`channel_check` 的 G/B 阈值只在**荧光显微图**上校准（Wang Ping Fig 2f 单例）。
-非荧光面板（箱线图 / 示意图 / WB / 热图 / 照片）→ 标 `OUT-OF-DOMAIN`，分类标签**不得进 `findings[]`**，
-只能作为候选线索记在 `candidates[]`。粗判不需要新算法：读 RGB 三通道的非零占比与饱和度，
-三通道信号均匀且接近中性色的面板判为非荧光；拿不准一律 `OUT-OF-DOMAIN`（宁可错杀）。
+非荧光面板（箱线图 / 示意图 / WB / 热图 / 照片）→ 标 `OUT-OF-DOMAIN`，分类标签**不得进 `findings[]`**。
+四道粗筛任一不过即判越域：
 
-**动作**：`scripts/run_tool.py guard-domain --panels <dir> --out <domain.json>` 输出 `{panel: FLUORESCENCE|OUT-OF-DOMAIN|UNKNOWN}`；
-`guard-kp --stdout <orb.txt> --max-features 500` 输出饱和图清单。两个结果都写进 `ledger.slot_status[].evidence_ref` 或 `candidates[].note`。
+| 道 | 判据 | 拦什么 |
+|---|---|---|
+| 1 尺度 | `min(w,h) >= 80` | 140×57 这类条带/切片 |
+| 2 形状 | `max(w,h)/min(w,h) <= 4` | 长条视野、纵切产物 |
+| 3 背景 | 暗像素（灰度<60）占比 `>= 20%` | **平板照片 / 示意图 / 彩色照片**（酵母平板实测 dark_ratio=0.0） |
+| 4 通道 | 三通道均值差 `spread >= 25`（15–25 标 `WEAK`） | 中性色图（箱线图、灰度图、WB） |
+
+第 3 道是 v1.3 补的：v1.2 只看 spread 与尺寸，把 Fig3C 的酵母平板（-LW+X-α-Gal，spread 25.95）
+判成了 FLUORESCENCE。荧光显微图背景接近黑，平板/示意图背景是亮的——这一条比 spread 更能区分。
+拿不准一律 `OUT-OF-DOMAIN`（宁可错杀）。
+
+**并且**：`R-IMG-05` 的 `outputs_to` 已降为 `candidates_only`。域判定是颜色启发式，再准也可能错；
+让标签只进 `candidates[]`，就不赌判据不出错。
+
+**动作**：`scripts/run_tool.py guard-domain --panels <dir> --out <domain.json>` 输出
+`{panel: FLUORESCENCE|WEAK|OUT-OF-DOMAIN|UNKNOWN}`；`guard-kp --stdout <orb.txt> --max-features 500`
+输出饱和图清单。两个结果都写进 `ledger.slot_status[].evidence_ref` 或 `candidates[].note`。
 
 **关联改动**：`R-IMG-02.never` 增加"整图级（未经 panel_split）ORB 不作复用证据"；
-`R-IMG-05.gates` 由 `[]` 改为 `[G1, G1d]`，`outputs_to` 改为 `findings_if_quantified`，并加适用域前置条件。
+`R-IMG-05.gates` 由 `[]` 改为 `[G1, G1d]`，`outputs_to` 改为 `candidates_only`，并加适用域前置条件。
 
 ---
 
@@ -275,6 +289,7 @@ done < "$RUN/gray_pairs.txt"
 | 4 | 灰区 150 对逐对起 CLI，第 94 对被 120 s 超时 SIGTERM | ORB 每对都重新加载 cv2 与图片；累积 202 s | `scripts/run_tool.py orb-batch --resume`，进程内复用特征 + 断点续跑；并把 G1.c 过滤前置，队列本身就变短 |
 | 5 | ORB 在中文目录下「0 命中」且 exit 0 | `cv2.imread` 读不了非 ASCII 路径，返回 None 只写 stderr，脚本继续跑空表 | 用 `run_tool.py orb-batch`（自动暂存到 `%TEMP%`）；直接调脚本时先把图复制到纯 ASCII 目录，并用 `parse-orb` 检查 `LOAD_FAILED` |
 | 6 | 分块 ORB 报「全部无命中」 | 跨块的目标对从未比较，`missing` 被静默当成 0 | 看 `coverage.missing`；v1.2 已自动补漏，`missing > 0` 退出码 3 |
+| 7 | `pdftotext -bbox` 写中文目录报 `I/O Error`、exit 2 | poppler 在 Windows 下对非 ASCII 输出路径支持差（与 cv2 同源） | run_dir 一律纯 ASCII；`run_tool.py` 的暂存只覆盖 cv2，覆盖不到 poppler |
 
 第 3 条直接关系到 G1：`image_dup_orb.py` 有 flag 时返回 1，但加了 `| tee` 就看不到。**退出码不可信，只读 stdout**——这条本来就是门禁的立场，现在有了机器层面的第二个理由。
 第 4 条是 G1.c 的执行理由：不是"跑慢点也能忍"，而是长队列会在无头调度里直接被超时杀掉、且失败点难以续跑。

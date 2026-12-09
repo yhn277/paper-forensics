@@ -324,10 +324,14 @@ def lint(ledger: dict, html_text: str | None = None) -> dict:
     items.sort(key=lambda x: order.index(x["no"]))
     verdict = "PASS" if all(i["status"] != "FAIL" for i in items) else "FAIL"
     return {"ran_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "items": items, "r1_hits": hits, "verdict": verdict}
+            "items": items, "r1_hits": hits, "verdict": verdict,
+            "findings_empty": not findings}
 
 
 def print_lint(res: dict) -> None:
+    if res.get("findings_empty"):
+        print("注：findings 为空时，第 1–10 条是空集真值——PASS 只说明没有条目违反，"
+              "不代表查过；真正在查覆盖度的是第 11 条。")
     print(f"{'#':<3}{'检查':<44}{'结果':<8}说明")
     print("-" * 110)
     for i in res["items"]:
@@ -840,7 +844,9 @@ def build_html(ledger: dict, base: Path, embed: bool) -> str:
     footer_lines = [
         "证据等级：L2 = 定位 + 量化 + 可复现；L3 = 再加可交付证据链。",
         "免责声明：本报告为发表后质疑材料，不构成学术不端认定；所有结论默认“疑似”。",
-        f"自检：命中 {ledger.get('lint', {}).get('r1_hits', 0)} 处 R1 句式，已改写。",
+        f"自检：命中 {ledger.get('lint', {}).get('r1_hits', 0)} 处 R1 句式，已改写；"
+        + ("0 条 findings 时 1–10 条为空集真值，覆盖度以第 11 条为准。"
+           if not fs else "11 条 lint 全过。"),
         f"环境：{esc((ledger.get('run') or {}).get('env', {}).get('verdict', '未检测'))}；"
         f"安装日志见 install.log；本报告生成于 {datetime.now().strftime('%Y-%m-%d %H:%M')}。",
         "语体边界：本报告语体适用于组会/结题/内部汇报，不适用于投稿正文。",

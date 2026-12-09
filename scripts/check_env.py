@@ -414,7 +414,7 @@ def check_l5() -> None:
     rscript = shutil.which("Rscript")
     if not rscript:
         rec("L5", "R + statcheck", "可选（不强制）", "Rscript 未安装", OPTIONAL_MISSING, False,
-            'Rscript -e \'install.packages("statcheck")\'  # 或 conda install -c conda-forge r-base',
+            "python scripts/install_deps.py --with-r  # 查看 R + statcheck 安装计划（skill 不自动装系统运行时）",
             blocks_slots=["num.grim_pvalue 的批量模式（单条仍可人工复算）"])
         return
     rc, out = run([rscript, "-e", 'cat(as.character(requireNamespace("statcheck", quietly=TRUE)))'], timeout=20)

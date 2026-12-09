@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.2.0
+version: 1.3.0
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给一篇已发表论文做发表后质疑：按 14 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
@@ -24,15 +24,19 @@ description: "论文打假取证总则。给一篇已发表论文，按 slot 路
 ## 二、启动顺序（不可跳步）
 
 ```
-0. 依赖没齐先补：python scripts/fetch_deps.py --yes
+0. **工作目录必须纯 ASCII**：`<run_dir>` 不许含中文、空格或任何非 ASCII 字符。
+   Windows 下 poppler（`pdftotext` / `pdftoppm` / `pdfimages`）与 OpenCV（`cv2.imread`）都会在
+   非 ASCII 路径上失败：前者 `I/O Error, exit 2`，后者返回 None 且 exit 0。
+   `run_tool.py` 只能替 cv2 暂存，**替不了 poppler**。推荐 `_run/task1-forensics-v13/` 这类命名。
+1. 依赖没齐先补：python scripts/fetch_deps.py --yes
    （五个取证 skill 不在本仓库里；默认 dry-run，先看计划）
-1. python scripts/check_env.py --out <run_dir>/env.json
+2. python scripts/check_env.py --out <run_dir>/env.json
    → 退出码 2 = 有阻塞项，停。不许"先跑起来再说"。
-2. 读 references/routing.yaml（只读它，不要把 references/ 全塞进上下文）
-3. 定模式（quick / full / defense），只走 pipelines.<mode> 里的步骤
-4. 每条 route 执行前，按 paths.yaml 把 asset id 解析成真路径；stat 不到 → 标 MISSING，不许猜
-5. **取图**：一律 `pdftoppm -r 300` 整页渲染 + 按图区裁切，**不许 `pdfimages` 裸抽**（图内坐标轴/标注是矢量文字）；页→图映射用 `pdftotext -bbox` 的 page 属性，**不用 `\f` 切页**（off-by-one，实测返工 6 min；见 `routing.yaml:page_mapping`）
-6. 出 ledger.json（**必须显式写 `findings: []`** 与逐 slot 的 `slot_status[]`）→ python scripts/render_report.py --ledger ... --out-dir ...
+3. 读 references/routing.yaml（只读它，不要把 references/ 全塞进上下文）
+4. 定模式（quick / full / defense），只走 pipelines.<mode> 里的步骤
+5. 每条 route 执行前，按 paths.yaml 把 asset id 解析成真路径；stat 不到 → 标 MISSING，不许猜
+6. **取图**：一律 `pdftoppm -r 300` 整页渲染 + 按图区裁切，**不许 `pdfimages` 裸抽**（图内坐标轴/标注是矢量文字）；页→图映射用 `pdftotext -bbox` 的 page 属性，**不用 `\f` 切页**（off-by-one，实测返工 6 min；见 `routing.yaml:page_mapping`）
+7. 出 ledger.json（**必须显式写 `findings: []`** 与逐 slot 的 `slot_status[]`）→ python scripts/render_report.py --ledger ... --out-dir ...
 ```
 
 环境缺失时：`python scripts/install_deps.py`（**默认 dry-run**）→ 给人看计划 → 只有 `full` 模式可加 `--yes`。
@@ -55,7 +59,9 @@ quick / defense 不自动装环境。
    - **G1.a 纹理**：逐图 `kp ≥ 50`，否则 ORB 结果作废（低纹理图会静默给 0 matches）；
    - **G1.b 平坦度**：灰度 `std ≥ 3` 且灰阶 ≥ 5，否则 **dHash 结果也作废**（空白图 dHash 恒为 0）；
    - **G1.c 同源相邻切片**：同父图且坐标相邻、或长宽比 > 8 → `SAME-SOURCE-ADJACENT`，**不进 G2 的 ORB 队列**（连续热图/幼苗行被纵切后必然高匹配）；
-   - **G1.d 适用域 / kp 饱和**：`kp ≥ max_features` → `KP-SATURATED`（整图级 ORB 43% 假阳性）；非荧光面板 → `OUT-OF-DOMAIN`（channel_check 只在荧光显微图上校准）。
+   - **G1.d 适用域 / kp 饱和**：`kp ≥ max_features` → `KP-SATURATED`（整图级 ORB 43% 假阳性）；
+     非荧光面板 → `OUT-OF-DOMAIN`（四道粗筛：短边 ≥ 80、长宽比 ≤ 4、暗像素占比 ≥ 20%、通道 spread ≥ 25；
+     `channel_check` 只在荧光显微图上校准）。
    若另有独立证据，须标 `kp_status`/`guard_status` 且不得出现被废工具的输出。
 2. **灰区升级**：dHash 落 `16–60` 必须自动触发 ORB，不许停在 dHash；`>60` 也不等于清白（同图旋转实测 107）。
 3. **双数组隔离**：`candidates[]`（L1/候选）与 `findings[]`（L2+，必带定量证据）物理分离。
@@ -140,6 +146,7 @@ python scripts/render_report.py --ledger <run_dir>/ledger.json --out-dir <run_di
 |---|---|
 | `kp < 50` | 标 `NO-DISCRIMINATIVE-POWER`，转人工；不写"无复用" |
 | `SAME-SOURCE-ADJACENT` / `KP-SATURATED` / `OUT-OF-DOMAIN` | 标 `guard_status`，该工具输出降级到 `candidates[]`，不写 findings |
+| 工作目录含非 ASCII | 先换到纯 ASCII 目录再跑；poppler 与 cv2 都会失败，`run_tool.py` 只兜得住 cv2 |
 | `LOAD_FAILED` / `NO_INPUT` / `UNPARSED-DOMINANT` | 该次调用作废，slot 标 `PARTIAL`；先修路径或命名再重跑，**不许写"无命中"** |
 | 需要整图级 ORB | 先过 G1.d；kp 被 `max_features` 截断或输入未经 `panel_split` → 不作复用证据 |
 | 非荧光面板走了 `channel_check` | 标 `OUT-OF-DOMAIN`，分类标签只进 `candidates[]` |

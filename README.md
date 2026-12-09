@@ -1,12 +1,12 @@
 # paper-forensics
 
-**论文打假取证总则** · v1.2.0
+**论文打假取证总则** · v1.3.0
 
-> v1.2.0（2026-12-09）：基于同篇论文的第二次实测，补的是**调用级**的洞——
-> 外部脚本「没跑成」与「跑了没命中」原本在 stdout 与退出码上完全同形。
-> 新增 **G5 调用级状态**（`LOAD_FAILED` / `NO_INPUT` / `UNPARSED-DOMINANT`）、
-> ORB 非 ASCII 路径自动暂存、跨块补漏 `coverage`、`guard-domain` 收紧（阈值 15→25 + 尺寸/长宽比）。
-> v1.1 的改动见 `docs/REGRESSION.md` §六，v1.2 见 §七。
+> v1.3.0（2026-12-09）：第三次实测（同篇论文）发现 v1.2 的 G5 在批量路径上**没接线**——
+> `orb-batch` 只读 stdout，而外部脚本把 `could not load` 写 stderr，`LOAD_FAILED` 恒为 0。
+> 本版修：stderr 合并、补漏去重、`guard-domain` 加暗背景判据（拦下酵母平板照片）、
+> `channel_check` 降为 `candidates_only`、**run_dir 必须纯 ASCII**（poppler 与 cv2 同病）。
+> v1.1 见 `docs/REGRESSION.md` §六，v1.2 见 §七，v1.3 见 §八。
 
 给一篇已发表论文，按 slot 路由调度 `integrity-auditor` 等 skill 的取证脚本，
 产出**带定量证据**的 HTML 质疑材料。三种模式：`quick` 单点质疑 / `full` 全文体检 / `defense` 应诉自证。
@@ -185,6 +185,19 @@ paper-forensics/
 
 **会给出假安全感**（更要紧）：kp=0 的 ORB 静默通过、dHash>60 当独立、空白图 dHash=0 当强复用、panel_split 只切 1 块、没跑却写"无异常"。
 
+### v1.3 新增：把 G5 接到批量路径上（同篇论文第三次实测，2026-12-09）
+
+| 现象 | 成因 | v1.3 处置 |
+|---|---|---|
+| `orb-batch` 的 `LOAD_FAILED` 恒为 0 | `_orb_call()` 只读 stdout，外部脚本把 `could not load` 写 stderr | 合并 stderr 再解析；两张坏图从 exit 0 变 **exit 2** |
+| 补漏结果重复计数 | 分块与补漏两次 `extend` 同一对 | 按 `pair_key` 去重，输出 `n_duplicates` |
+| 酵母平板照片被判荧光 | 只看 spread 与尺寸；平板背景是亮的 | 加第 3 道：暗像素占比 ≥20%；实测平板 `dark_ratio=0.0` |
+| `channel_check` 仍可能出假阳性 | 域判定是颜色启发式，再准也会错 | `R-IMG-05.outputs_to` 降为 `candidates_only` |
+| 中文 run_dir 让 poppler 也失败 | poppler 与 cv2 同源限制 | 启动第 0 步：run_dir 必须纯 ASCII |
+| 零结论时「11 PASS」像质量背书 | 1–10 是空集真值 | lint 表头与页脚明写「空集真值，覆盖度看第 11 条」 |
+
+**一句话**：v1.2 写了 G5，v1.3 把 G5 接到批量路径上——「文档写了」和「代码接上了」是两件事。
+
 ### v1.2 新增：调用级失败（同篇论文第二次实测，2026-12-09）
 
 | 现象 | 成因 | 后果 | v1.2 处置 |
@@ -211,7 +224,7 @@ paper-forensics/
 **不等于论文清白**——14 个 slot 只执行 6 个、8 个因无 XLSX / R 未装 / 无算法 / 无 ROI 未执行，
 4 项转人工复查（7 张原图内嵌）。v1.1 起报告强制列覆盖度，别再把"无"读成"已排除"。
 
-完整回归与边界见 `docs/REGRESSION.md`（v1.1 阴性对照在 §六，v1.2 在 §七）。
+完整回归与边界见 `docs/REGRESSION.md`（v1.1 在 §六，v1.2 在 §七，v1.3 在 §八）。
 
 ## 参考
 

@@ -58,6 +58,7 @@ constants:
   domain_weak_ratio: 0.6      # spread 落在 15–25 → WEAK，仍不可用，需人工确认
   domain_min_side: 80         # 短边 < 此值 → 条带/切片，直接 OUT-OF-DOMAIN
   domain_max_aspect: 4        # 长宽比 > 此值 → 条带/切片，直接 OUT-OF-DOMAIN
+  domain_min_dark_ratio: 0.20 # 暗像素(灰度<60)占比 < 此值 → 背景偏亮，判平板/示意图/照片（v1.3 新增）
 
 # 参数漂移：上游脚本默认值 ≠ 打假卷文档值。必须显式传，不许依赖默认值。
 # 实测（2026-12-05，Nature PDF 页图）：
@@ -96,7 +97,8 @@ guardrails:
     when: "决定 outputs_to 之前"
     rules:
       - "逐图 kp >= kp_saturation_min → KP-SATURATED，ORB matches 作废"
-      - "channel_check 只在荧光显微图上有效；非荧光面板 → OUT-OF-DOMAIN，标签不进 findings"
+      - "channel_check 只在荧光显微图上有效；四道粗筛（短边 >= domain_min_side、aspect <= domain_max_aspect、暗像素占比 >= domain_min_dark_ratio、spread >= domain_min_spread）任一不过 → OUT-OF-DOMAIN"
+      - "R-IMG-05 的标签一律只进 candidates[]，即便四道全过（域判定是颜色启发式，实测把酵母平板照片判成荧光）"
     on_hit: "evidence.guard_status 落 ledger；该工具输出不得进 findings[]；lint 第 4 条复核"
     entry: "python scripts/run_tool.py guard-kp --stdout <orb.txt> --max-features 500"
     domain_entry: "python scripts/run_tool.py guard-domain --panels <dir> --out <domain.json>"
@@ -230,16 +232,18 @@ routes:
     requires_assets: [IA.channel_check, IA.panel_split]
     requires_env: [PIL, numpy]
     modes: [quick, full, defense]
-    outputs_to: findings_if_quantified   # [改]6：仅荧光显微面板且带 G/B 数值才进 findings
+    outputs_to: candidates_only          # [改]9：v1.3 起一律只进 candidates。域判定是颜色启发式，
+                                         # 实测把酵母平板照片判成荧光；再让标签进 findings 就等于赌判据不出错
     gates: [G1, G1d]                     # [改]6：原为 []，无任何守门却直接出 L2
     evidence_level: L2
     gives: [子图G/B比值, 通道分类标签]
     params: "--pure-thresh 0.20 --mixed-thresh 0.50（必显式传；脚本默认 0.30）；先跑 guard-domain"
-    precondition: "面板须先过 G1.d 适用域判定：非荧光面板（箱线图/示意图/WB/热图/照片）标 OUT-OF-DOMAIN，只进 candidates[]"
+    precondition: "面板须先过 G1.d 适用域判定（短边/长宽比/暗背景占比/通道 spread 四道）；但域判定本身只是粗筛，故本 route 输出一律只进 candidates[]"
     never:
       - "换仪器/换染料不重校阈值就套 0.20 / 0.5–0.9"
       - "不写'阈值仅单例校准'的免责标记"
       - "对 OUT-OF-DOMAIN 面板的 G/B 标签写进 findings（实测 182 面板 136 个 blue+green，多数非荧光）"
+      - "把 channel_check 的任何标签写进 findings[]——即便 guard-domain 判为 FLUORESCENCE（实测把酵母平板照片判成荧光）"
       - "把分类标签当成 L2 定量证据而不给 G/B 比值数值"
     manual_review: true
     must_note: "阈值来自 Wang Ping Fig 2f 单例，未在本机重校；仅适用于荧光显微图"

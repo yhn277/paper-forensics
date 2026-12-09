@@ -182,10 +182,42 @@ def verify_import(mod: str) -> bool:
     return p.returncode == 0
 
 
+def print_r_plan() -> None:
+    """R + statcheck 的安装计划：只打印，不执行。
+
+    为什么不自动装：R 装完约 300 MB，要写注册表 / 改 PATH，可能要管理员权限；
+    换来的只是 num.grim_pvalue 一个 slot。skill 的定位是「只调度」，不替用户管系统运行时。
+    """
+    print("=" * 96)
+    print("R + statcheck 安装计划（只打印，不执行）")
+    print("=" * 96)
+    print("为什么不自装：R 装完约 300 MB，要写注册表 / 改 PATH，可能要管理员权限；")
+    print("              换来的只是 num.grim_pvalue 一个 slot，收益与风险不匹配。")
+    print("              无头部署时，装 R 属于运维，不属于 skill。")
+    print()
+    print("步骤 1 · 装 R（按平台选一条）")
+    print("  Windows : winget install RProject.R")
+    print("            或从 https://cran.r-project.org/bin/windows/base/ 下载安装包")
+    print("  macOS   : brew install r")
+    print("  Linux   : sudo apt install r-base   （或 sudo dnf install R）")
+    print()
+    print("步骤 2 · 装 statcheck")
+    print('  Rscript -e \'install.packages("statcheck", repos="https://cloud.r-project.org")\'')
+    print()
+    print("步骤 3 · 验证")
+    print('  Rscript -e \'library(statcheck); packageVersion("statcheck")\'')
+    print()
+    print("装完后重跑 check_env.py：num.grim_pvalue 会从 OPTIONAL_MISSING 变为 OK。")
+    print("不想装 R：该 slot 保持 OPTIONAL_MISSING，报告覆盖度会写明原因，不影响其余 13 个 slot。")
+    print()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="paper-forensics 依赖安装（默认 dry-run）")
     ap.add_argument("--yes", action="store_true", help="真正执行安装（不带就是 dry-run）")
     ap.add_argument("--only", help="只处理这些包，逗号分隔（pip 名或 import 名）")
+    ap.add_argument("--with-r", action="store_true",
+                    help="额外打印 R + statcheck 的安装计划（只打印，永不自动执行）")
     args = ap.parse_args()
 
     try:
@@ -198,6 +230,8 @@ def main() -> int:
     only = [s.strip() for s in args.only.split(",")] if args.only else None
 
     print_plan(missing, only)
+    if args.with_r:
+        print_r_plan()
 
     if not args.yes:
         return 0

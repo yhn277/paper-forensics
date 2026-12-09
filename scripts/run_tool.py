@@ -354,13 +354,23 @@ def cmd_guard_domain(args) -> int:
                 w, h = im.size
                 rgb = im.convert("RGB")
                 means = ImageStat.Stat(rgb).mean
+                hist = rgb.convert("L").histogram()
             spread = max(means) - min(means)
             aspect = max(w, h) / max(1, min(w, h))
+            total = sum(hist) or 1
+            dark_ratio = sum(hist[:60]) / total
+            mean_gray = sum(i * c for i, c in enumerate(hist)) / total
             if min(w, h) < args.min_side:
                 status, reason = "OUT-OF-DOMAIN", f"短边 {min(w, h)} px < {args.min_side}，非视野尺度"
             elif aspect > args.max_aspect:
                 status, reason = ("OUT-OF-DOMAIN",
                                   f"长宽比 {aspect:.1f} > {args.max_aspect}，条带/切片而非视野")
+            elif dark_ratio < args.min_dark_ratio:
+                # 荧光显微图背景接近黑；平板照片/示意图/彩色照片背景是亮的。
+                # 实测：酵母平板（-LW+X-α-Gal）spread 够高，但 dark_ratio 只有个位数。
+                status, reason = ("OUT-OF-DOMAIN",
+                                  f"暗像素(<60)占比 {dark_ratio:.0%} < {args.min_dark_ratio:.0%}，"
+                                  f"背景偏亮（mean={mean_gray:.0f}），更像平板/示意图/照片")
             elif spread >= args.min_spread:
                 status, reason = "FLUORESCENCE", None
             elif spread >= weak_line:
@@ -370,6 +380,7 @@ def cmd_guard_domain(args) -> int:
                 status, reason = "OUT-OF-DOMAIN", f"spread {spread:.1f} < {weak_line:.0f}，近中性色"
             item = {"status": status, "channel_spread": round(spread, 2),
                     "size": [w, h], "aspect": round(aspect, 2),
+                    "dark_ratio": round(dark_ratio, 3), "mean_gray": round(mean_gray, 1),
                     "means": [round(x, 1) for x in means]}
             if reason:
                 item["reason"] = reason
@@ -381,14 +392,16 @@ def cmd_guard_domain(args) -> int:
               "params": {"min_channel_spread": args.min_spread,
                          "weak_ratio": args.weak_ratio,
                          "min_side_px": args.min_side,
-                         "max_aspect": args.max_aspect},
+                         "max_aspect": args.max_aspect,
+                         "min_dark_ratio": args.min_dark_ratio},
               "counts": counts, "n_usable": counts["FLUORESCENCE"],
               "panels": result,
               "note": ("只有 FLUORESCENCE 可进 channel_check；WEAK / OUT-OF-DOMAIN / UNKNOWN "
                        "的标签一律只进 candidates[]")}, args.out)
     brief(f"G1.d 适用域：可用 {counts['FLUORESCENCE']} / 弱 {counts['WEAK']}"
           f" / 越域 {counts['OUT-OF-DOMAIN']} / 未知 {counts['UNKNOWN']}"
-          f"（spread>={args.min_spread}，短边>={args.min_side}，aspect<={args.max_aspect}）")
+          f"（spread>={args.min_spread}，短边>={args.min_side}，aspect<={args.max_aspect}，"
+          f"暗占比>={args.min_dark_ratio:.0%}）")
     return 0
 
 
@@ -417,7 +430,12 @@ def stage_ascii_root(root: Path) -> tuple[Path, Path | None]:
 
 
 def _orb_call(files: list[Path], tool: Path, args) -> dict:
-    """调一次外部 ORB 脚本，返回 parse_orb 结果；超时/异常抛 RuntimeError。"""
+    """调一次外部 ORB 脚本，返回 parse_orb 结果；超时/异常抛 RuntimeError。
+
+    必须把 stderr 一起送进 parse_orb：`image_dup_orb.py:161` 把
+    `could not load ... (cv2.imread returned None)` 写到 **stderr**，
+    只读 stdout 会让批量路径的 LOAD_FAILED 恒为 0（2026-12-09 受控实验证实）。
+    """
     cmd = [sys.executable, tool.as_posix(), *[q.as_posix() for q in files],
            "--strong", str(args.strong), "--weak", str(args.weak),
            "--max-features", str(args.max_features), "--ratio", str(args.ratio)]
@@ -428,7 +446,7 @@ def _orb_call(files: list[Path], tool: Path, args) -> dict:
         raise RuntimeError(f"超时 {args.timeout}s（{len(files)} 图）") from e
     except Exception as e:
         raise RuntimeError(f"调用失败：{e}") from e
-    return parse_orb(r.stdout or "")
+    return parse_orb((r.stdout or "") + "\n" + (r.stderr or ""))
 
 
 def cmd_orb_batch(args) -> int:
@@ -539,14 +557,26 @@ def cmd_orb_batch(args) -> int:
                 collected.extend(parsed["pairs"])
                 load_failed += parsed["n_load_failed"]
 
+        def dedupe(pairs: list[dict]) -> list[dict]:
+            """分块与补漏会重复返回同一对：按 pair_key 去重，保留 matches 最大的一条。"""
+            best: dict[frozenset, dict] = {}
+            for p in pairs:
+                k = pair_key(p)
+                if k not in best or p["matches"] > best[k]["matches"]:
+                    best[k] = p
+            return list(best.values())
+
+        unique = dedupe(collected)
         unresolved = sorted(wanted - compared, key=lambda s: sorted(s))
-        hit = [p for p in collected if pair_key(p) in wanted]
+        hit = [p for p in unique if pair_key(p) in wanted]
         flagged = [p for p in hit if p["flag"] and "weak" not in p["flag"].lower()]
         cov = {"requested": len(wanted), "compared": len(wanted & compared),
                "missing": len(unresolved),
                "missing_pairs": [sorted(x) for x in unresolved[:20]]}
         out_json({"n_chunks": len(chunks), "n_targets": len(targets),
-                  "n_pairs_returned": len(collected),
+                  "n_pairs_returned": len(unique),
+                  "n_pairs_returned_raw": len(collected),
+                  "n_duplicates": len(collected) - len(unique),
                   "n_pairs_requested": len(wanted),
                   "n_pairs_compared": cov["compared"],
                   "coverage": cov,
@@ -555,7 +585,8 @@ def cmd_orb_batch(args) -> int:
                   "pairs": hit, "done_chunks": done,
                   "status": "PARTIAL" if (unresolved or load_failed) else "OK"}, args.out)
         brief(f"orb-batch：目标 {len(wanted)} 对，已比较 {cov['compared']} 对，"
-              f"未比较 {len(unresolved)} 对，加载失败 {load_failed} 张，flag {len(flagged)} 对")
+              f"未比较 {len(unresolved)} 对，加载失败 {load_failed} 张，"
+              f"输出 {len(unique)} 对（去重 {len(collected) - len(unique)}），flag {len(flagged)} 对")
         if load_failed:
             brief("✗ 有图加载失败：结果不完整，不得当作“无命中”")
             return 2
@@ -612,6 +643,8 @@ def main() -> int:
                    help="短边 < 此值判条带/切片，直接 OUT-OF-DOMAIN")
     p.add_argument("--max-aspect", type=float, default=4.0,
                    help="长宽比 > 此值判条带/切片，直接 OUT-OF-DOMAIN")
+    p.add_argument("--min-dark-ratio", type=float, default=0.20,
+                   help="暗像素(灰度<60)占比 < 此值判背景偏亮（平板/示意图/照片），直接 OUT-OF-DOMAIN")
     p.set_defaults(func=cmd_guard_domain)
 
     p = sub.add_parser("orb-batch", help="ORB 灰区分块调度 + 断点续跑")
