@@ -92,7 +92,7 @@ quick / defense 不自动装环境。
 | `references/gates.md` | 四条门禁的可执行判定 | 跑 image.* 前 |
 | `references/evidence-grading.md` | L0–L3 / 疑似与确认 / defense 三段 | 写 finding 前 |
 | `references/gaps.md` | 三处硬缺口的人工清单与话术边界 | 遇到条带/拼接/流式时 |
-| `references/redlines.md` | 10 条红线 + 10 条 lint | 出报告前 |
+| `references/redlines.md` | 10 条红线 + 11 条 lint | 出报告前 |
 | `references/report-spec.md` | HTML 骨架、叠加标注、打印 | 渲染报告时 |
 | `references/tone-spec.md` | R1–R5 语体（照抄，不许意译） | 写任何文字前 |
 | `templates/ledger.schema.json` | ledger 结构 | 组装 ledger 时 |
@@ -118,8 +118,8 @@ python scripts/render_report.py --ledger <run_dir>/ledger.json --out-dir <run_di
 ### 覆盖度守恒（2026-12-08 实测补，最容易被忽略的一条）
 
 `findings[]` 为空时，1–10 号 lint 全是空集真值 → 全 PASS，但那不代表"查过了"。
-所以 ledger 必须写 **`slot_status[]`**：14 个 slot 逐条给 `status`（`RUN` / `UNAVAILABLE` /
-`NO_CAPABILITY` / `MISSING_ASSET` / `OPTIONAL_MISSING`），非 `RUN` 必须有 `reason`。
+所以 ledger 必须写 **`slot_status[]`**：14 个 slot 逐条给 `status`（`RUN` / `PARTIAL` /
+`UNAVAILABLE` / `NO_CAPABILITY` / `MISSING_ASSET` / `OPTIONAL_MISSING`），非 `RUN` 必须有 `reason`。
 渲染器据此在 full 版顶部与 lite 版都输出**覆盖度摘要**（执行几个 / 未执行几个 / 各自原因），
 并附一句"0 条 L2 结论不等于已排除"。lint 第 11 条复核：`slots_run + slots_skipped == slots_planned`，
 且 `slots_skipped > 0` 时不允许既无 `slot_status[]` 又无 `run.degraded[]`。
