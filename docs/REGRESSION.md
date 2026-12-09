@@ -100,7 +100,7 @@
 
 ---
 
-## 六、v1.2 阴性对照：COP1 / Cell（2026-12-08，full 模式）
+## 六、v1.1 阴性对照：COP1 / Cell（2026-12-08，full 模式）
 
 **论文**：Zeng et al., *COP1 is a temperature-responsive switch in Arabidopsis*, Cell (2027) in-press, doi:10.1016/j.cell.2026.10.036，40 页校样。
 **环境**：`check_env.py` PASS（OK=22 / DEGRADED=1 / OPTIONAL_MISSING=1），Python 3.13.14、poppler 25.02.0、cv2 5.1.0；R + statcheck 未装。
@@ -147,3 +147,54 @@
 | `run_tool.py parse-*` | ORB 20 对 / dHash 16,471 对，与原始 stdout 一致 ✅ |
 
 **一句话**：这次实测没有找出论文的疑点，但找出了 skill 的四个洞；v1.1 把它们全部变成硬门禁，而不是靠"下次注意"。阴性对照的价值就在于：**0 条结论时，才最容易把没查的当成查过了。**
+
+---
+
+## 七、v1.2 第二次实测：同篇论文，调用级失败（2026-12-09，full 模式）
+
+同一篇论文、同一 `full` 模式，用 GitHub Release v1.1.0 重跑。**四个洞全部修好**，
+但暴露了一类新问题：**外部脚本「没跑成」与「跑了没命中」在 stdout 与退出码上完全同形**。
+
+### 7.1 v1.1 四个洞的复核
+
+| 洞 | 判据 | 实测 |
+|---|---|---|
+| G1.c | 169 对进 → 拦 79 / 留 90；`<16` 强候选 5/5 全拦 | ✅ 5 对全是轴碎片 / 重复轴标签，看图一致 |
+| G1.d | 整图 7/7 `kp=500` → 作废；越域 156/182 只进 candidates | ✅ 12/21 对 ★★★ 全部作废 |
+| schema | 删 `findings` → exit 2、0 HTML | ✅ |
+| 覆盖度 | 14 条 `slot_status`、非 RUN 全有 reason、双版摘要 | ✅ |
+
+耗时 11.5 min（v1.1 基线 26 min），报告 1.43 MB。
+
+### 7.2 新暴露的调用级失败（v1.2 的由来）
+
+| # | 现象 | 根因 | 影响 |
+|---|---|---|---|
+| 1 | ORB 在 `_run/任务1-打假-v11/` 下首轮 5 块全「0 对」，exit 0 | `image_dup_orb.py:74` `cv2.imread` 读不了非 ASCII 路径，`:161` 只写 stderr | 与真阴性同形；靠执行者对照复跑（相对路径 82 matches）才发现 |
+| 2 | `orb-batch` 跨块对从不比较 | 按图分块、每块单独调脚本 | 有真命中就漏，静默记「无命中」 |
+| 3 | 89 对真阴性被误报「未比较」 | 从 stdout 反推「比较过」，而 ORB 只打印 ≥weak 的配对 | 覆盖率统计失真 |
+| 4 | 图全没加载时 `guard-kp` 判 OK | `kp={}` → `saturated={}` → `verdict=OK` | 守卫替一次失败调用背书 |
+| 5 | 面板命名一变，G1.c 全放行 | `n_unparsed` 只计数不阻断 | 169 对未经任何过滤 |
+
+### 7.3 v1.2 的修法与回归
+
+| 修法 | 回归结果 |
+|---|---|
+| `parse-orb` 识别 `could not load` → `LOAD_FAILED` + exit 2 | 用实测 run.log 的失败输出 → exit 2 ✅ |
+| `guard-kp` 空 `kp` → `NO_INPUT` + exit 2 | 同上 → exit 2 ✅ |
+| `filter-adjacent` `unparsed/in > 0.5` → `UNPARSED-DOMINANT` + exit 2 | 构造 3 行非标准命名 → exit 2 ✅ |
+| `orb-batch` 非 ASCII 自动暂存 `%TEMP%` | 中文目录直接跑通，块内出 0/1/4/3 对 ✅ |
+| `orb-batch` 跨块补漏 + `mark_compared` | 90 对：块内覆盖 33，补漏 57，最终 **90/90、missing 0** ✅ |
+| `guard-domain` 阈值 15→25 + 短边 ≥80 + aspect ≤4 + `WEAK` | 182 面板：可用 1 / 弱 4 / 越域 177（原 26 荧光）✅ |
+| 覆盖度措辞「完整 / 部分 / 未执行」 | full + lite 均显示「3 完整 / 4 部分 / 7 未执行」✅ |
+
+### 7.4 还没修的（写进口径，不改算法）
+
+- **DOI 403 当不存在**：50 个 DOI 里 14 个被出版社 403（反爬）、10 个 404（括号截断）。
+  403 应归 `UNVERIFIED`，404 先做括号平衡再重试。属外部 `ref_exists` 的语义问题，route 层先按"未验证"写。
+- **面板级 ORB 判别力低**：47 图里 40 张 `kp<50`，最大 304。这是 `panel_split` 切碎的必然结果，
+  不是 bug；报告应自动带「ORB 有效图 7/47」，别让读者以为面板级 ORB 查过了。
+- **`figure.citation` exit 1**：`check_figure_refs.py` 解析不了 `S4C–S4E` 范围，标 `PARTIAL` 正确，
+  报告不许写「图号齐全」。
+
+**一句话**：v1.1 让「没查的 slot」可见，v1.2 让「没跑成的调用」可见。两者合起来，报告才敢说"这次到底查了什么"。

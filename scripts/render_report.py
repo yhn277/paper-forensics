@@ -47,6 +47,7 @@ SCHEMA_PATH = SKILL_ROOT / "templates" / "ledger.schema.json"
 
 # G1.c / G1.d 命中标记：带这些标记的条目必须降级到 candidates[]（lint 第 4 条）
 GUARD_STATUSES = {"SAME-SOURCE-ADJACENT", "KP-SATURATED", "OUT-OF-DOMAIN"}
+TOOL_STATUSES = {"OK", "PARTIAL", "LOAD_FAILED", "NO_INPUT", "UNPARSED-DOMINANT"}
 SKIP_STATUSES = {"UNAVAILABLE", "NO_CAPABILITY", "MISSING_ASSET", "OPTIONAL_MISSING", "PARTIAL"}
 ALL_SLOT_STATUSES = {"RUN"} | SKIP_STATUSES
 
@@ -102,8 +103,13 @@ def text_of(ledger: dict) -> str:
     for f in ledger.get("findings", []):
         for k in ("claim", "what_it_did", "why_suspicious"):
             parts.append(str(f.get(k) or ""))
-        d = f.get("defense") or {}
-        parts.extend(str(d.get(k) or "") for k in ("expected_rebuttal", "hold_with", "cannot_answer"))
+        d = f.get("defense")
+        if isinstance(d, dict):
+            parts.extend(str(d.get(k) or "") for k in
+                         ("expected_rebuttal", "hold_with", "cannot_answer"))
+        elif d:
+            # 类型写错（写成字符串）也要能扫到文本，不许让渲染器崩在 R1 上
+            parts.append(str(d))
     return "\n".join(parts)
 
 
@@ -126,6 +132,21 @@ def validate_schema(ledger: dict) -> list[str]:
     for key in ("findings", "candidates", "slot_status", "sections", "manual_review"):
         if key in ledger and not isinstance(ledger[key], list):
             errs.append(f"`{key}` 必须是数组，实际是 {type(ledger[key]).__name__}")
+
+    # 嵌套类型：写错要在 schema 阶段报清楚，不许让渲染器崩在 lint / 渲染里
+    for i, f in enumerate(ledger.get("findings") or []):
+        if not isinstance(f, dict):
+            errs.append(f"`findings[{i}]` 必须是对象")
+            continue
+        d = f.get("defense")
+        if d is not None and not isinstance(d, dict):
+            errs.append(f"`findings[{i}].defense` 必须是对象"
+                        f"（expected_rebuttal / hold_with / cannot_answer），实际是 {type(d).__name__}")
+        if f.get("quant") is not None and not isinstance(f.get("quant"), list):
+            errs.append(f"`findings[{i}].quant` 必须是数组")
+    for i, c in enumerate(ledger.get("candidates") or []):
+        if not isinstance(c, dict):
+            errs.append(f"`candidates[{i}]` 必须是对象")
 
     run = ledger.get("run") or {}
     if not isinstance(run, dict):
@@ -177,6 +198,12 @@ def lint(ledger: dict, html_text: str | None = None) -> dict:
         # G1.c / G1.d 命中的条目不许出现在 findings[]（须降级到 candidates[]）
         if ev.get("guard_status") in GUARD_STATUSES:
             bad.append(f"{f.get('id')}(guard_status={ev['guard_status']}，须降级到 candidates[])")
+        # G5：调用没跑成的条目不许进 findings[]（tool_status 可选，但写了就必须是 OK）
+        ts = ev.get("tool_status")
+        if ts is not None and ts not in TOOL_STATUSES:
+            bad.append(f"{f.get('id')}(tool_status={ts} 不在枚举内)")
+        elif ts not in (None, "OK"):
+            bad.append(f"{f.get('id')}(tool_status={ts}，该次调用未跑成，不得进 findings[])")
         if not str(f.get("slot", "")).startswith("image."):
             continue
         kp = ev.get("kp")
@@ -426,7 +453,8 @@ def needs_flag(f: dict) -> bool:
       1. ledger 显式写了 human_judgement_required；
       2. evidence.kp_status == NO-DISCRIMINATIVE-POWER；
       3. image.* 的 kp 落在 50–150 黄区（结论能用，但弱纹理可能漏检）；
-      4. evidence.guard_status 命中 G1.c / G1.d（同源相邻切片 / kp 饱和 / 越域）。
+      4. evidence.guard_status 命中 G1.c / G1.d（同源相邻切片 / kp 饱和 / 越域）；
+      5. evidence.tool_status 非 OK（G5：调用没跑成，结论不可用）。
     原则是"宁可错杀"：标了不影响结论，漏标会让读者高估证据。
     """
     ev = f.get("evidence") or {}
@@ -435,6 +463,7 @@ def needs_flag(f: dict) -> bool:
         f.get("human_judgement_required")
         or ev.get("kp_status") == "NO-DISCRIMINATIVE-POWER"
         or ev.get("guard_status") in GUARD_STATUSES
+        or ev.get("tool_status") not in (None, "OK")
         or (isinstance(kp, int) and kp < 150)
     )
 
@@ -686,13 +715,14 @@ def render_coverage(ledger: dict) -> str:
     if not rows and not isinstance(planned, int):
         return ""
 
+    skipped = [r for r in rows if r[1] in SKIP_STATUSES]
+    partial_n = sum(1 for r in rows if r[1] == "PARTIAL")
     if isinstance(planned, int):
-        summary = (f"{planned} 个检测 slot：{run_n or 0} 已执行 / {skip_n or 0} 未执行；"
-                   f"本次 {len(findings)} 条达到 L2 的疑点。")
+        rest_n = max(0, (skip_n or 0) - partial_n)
+        summary = (f"{planned} 个检测 slot：{run_n or 0} 完整执行 / {partial_n} 部分执行 / "
+                   f"{rest_n} 未执行；本次 {len(findings)} 条达到 L2 的疑点。")
     else:
         summary = f"本次 {len(findings)} 条达到 L2 的疑点；覆盖度见下表。"
-
-    skipped = [r for r in rows if r[1] in SKIP_STATUSES]
     table = ""
     if skipped:
         body = "".join(
@@ -718,10 +748,12 @@ def coverage_brief(ledger: dict) -> str:
     planned, run_n, skip_n = (counts.get(k) for k in ("slots_planned", "slots_run", "slots_skipped"))
     rows = _coverage_rows(ledger)
     skipped = [r for r in rows if r[1] in SKIP_STATUSES]
+    partial_n = sum(1 for r in rows if r[1] == "PARTIAL")
     lines: list[str] = []
     if isinstance(planned, int):
-        lines.append(f"<li><strong>覆盖度</strong>：{planned} 个 slot，{run_n or 0} 已执行 / "
-                     f"{skip_n or 0} 未执行；本次 {len(findings)} 条 L2 疑点。</li>")
+        rest_n = max(0, (skip_n or 0) - partial_n)
+        lines.append(f"<li><strong>覆盖度</strong>：{planned} 个 slot，{run_n or 0} 完整执行 / "
+                     f"{partial_n} 部分执行 / {rest_n} 未执行；本次 {len(findings)} 条 L2 疑点。</li>")
     for s, st, reason, _ref in skipped[:8]:
         lines.append(f"<li>{esc(s)} · {esc(st)}：{esc(reason)}</li>")
     if len(skipped) > 8:

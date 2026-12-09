@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.1.0
+version: 1.2.0
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给一篇已发表论文做发表后质疑：按 14 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
@@ -49,7 +49,7 @@ quick / defense 不自动装环境。
 `defense` 最容易写成"再查一遍全文"，那是错的。对方指"图 2A 复用"，就跑 R-IMG-01/02 给出两张图的
 匹配数与 orient，不是重新体检。
 
-## 四、四条硬门禁（不可协商，详见 references/gates.md）
+## 四、五条硬门禁（不可协商，详见 references/gates.md）
 
 1. **判别力守卫（四道）**：`image.*` 每次执行先查四样，任一不过 → **对应工具的结论作废**，条目进 `candidates[]`：
    - **G1.a 纹理**：逐图 `kp ≥ 50`，否则 ORB 结果作废（低纹理图会静默给 0 matches）；
@@ -62,6 +62,14 @@ quick / defense 不自动装环境。
    **L1 出现在 findings = 本次输出无效。**
 4. **等级不升格**：工具输出一律"疑似"。写"确认"只允许三种情形：① 两次独立来源重复出现；
    ② 作者承认；③ 拿到原始图/元数据后仍无法解释。
+5. **调用级状态（G5，v1.2 补）**：每次外部脚本调用都要落一个 `status`，五态
+   `OK / PARTIAL / LOAD_FAILED / NO_INPUT / UNPARSED-DOMINANT`。
+   后三种一律**不得写成"无命中"**——它们是"没跑成"，不是"跑了没有"：
+   - `LOAD_FAILED`：图没读进来（Windows 下 `cv2.imread` 遇非 ASCII 路径返回 None 且 exit 0）；
+   - `NO_INPUT`：stdout 里连 kp 行都没有，守卫无输入；
+   - `UNPARSED-DOMINANT`：坐标解析失败占比过半，G1.c 等于没跑。
+   `orb-batch` 另须给 `coverage{requested, compared, missing}`，`missing > 0` 同上处理。
+   `run_tool.py` 会自动把非 ASCII 目录暂存到 `%TEMP%`；绕过它直接调脚本 = 结果不可信。
 
 ## 五、调度怎么做（这一步最容易越界）
 
@@ -88,7 +96,7 @@ quick / defense 不自动装环境。
 | `references/paths.yaml` | asset id → 相对布局；根目录由 env/搜索解析 | 解析路径时 |
 | `scripts/fetch_deps.py` | 拉取五个依赖 skill（默认 dry-run） | 首次安装 / 依赖缺失 |
 | `scripts/setup_paths.py` | 生成/删除 `paths.local.yaml` | 依赖不在默认搜索路径时 |
-| `scripts/run_tool.py` | stdout 解析 / 稳定退出码 / G1.c 相邻过滤 / G1.d 饱和与适用域 / ORB 批量断点续跑 | 调度外部脚本时 |
+| `scripts/run_tool.py` | stdout 解析 / 稳定退出码 / G1.c 相邻过滤 / G1.d 饱和与适用域 / 调用级状态（LOAD_FAILED/NO_INPUT/UNPARSED）/ ASCII 暂存 / ORB 跨块补漏与断点续跑 | 调度外部脚本时 |
 | `references/gates.md` | 四条门禁的可执行判定 | 跑 image.* 前 |
 | `references/evidence-grading.md` | L0–L3 / 疑似与确认 / defense 三段 | 写 finding 前 |
 | `references/gaps.md` | 三处硬缺口的人工清单与话术边界 | 遇到条带/拼接/流式时 |
@@ -132,6 +140,7 @@ python scripts/render_report.py --ledger <run_dir>/ledger.json --out-dir <run_di
 |---|---|
 | `kp < 50` | 标 `NO-DISCRIMINATIVE-POWER`，转人工；不写"无复用" |
 | `SAME-SOURCE-ADJACENT` / `KP-SATURATED` / `OUT-OF-DOMAIN` | 标 `guard_status`，该工具输出降级到 `candidates[]`，不写 findings |
+| `LOAD_FAILED` / `NO_INPUT` / `UNPARSED-DOMINANT` | 该次调用作废，slot 标 `PARTIAL`；先修路径或命名再重跑，**不许写"无命中"** |
 | 需要整图级 ORB | 先过 G1.d；kp 被 `max_features` 截断或输入未经 `panel_split` → 不作复用证据 |
 | 非荧光面板走了 `channel_check` | 标 `OUT-OF-DOMAIN`，分类标签只进 `candidates[]` |
 | 条带级复用 / 背景拼接 / 流式异常 | 直接说"本工具答不了"，给 `gaps.md` 的人工清单 |

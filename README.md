@@ -1,10 +1,12 @@
 # paper-forensics
 
-**论文打假取证总则** · v1.1.0
+**论文打假取证总则** · v1.2.0
 
-> v1.1.0（2026-12-08）：基于一次 COP1/Cell 全文实测（阴性对照）补了三处硬伤——
-> G1.c/G1.d 判别力守卫、覆盖度守恒（lint 第 11 条 + 报告覆盖度摘要）、整页渲染取图流程；
-> 新增 `scripts/run_tool.py` 编排层。详见 `docs/REGRESSION.md` §六。
+> v1.2.0（2026-12-09）：基于同篇论文的第二次实测，补的是**调用级**的洞——
+> 外部脚本「没跑成」与「跑了没命中」原本在 stdout 与退出码上完全同形。
+> 新增 **G5 调用级状态**（`LOAD_FAILED` / `NO_INPUT` / `UNPARSED-DOMINANT`）、
+> ORB 非 ASCII 路径自动暂存、跨块补漏 `coverage`、`guard-domain` 收紧（阈值 15→25 + 尺寸/长宽比）。
+> v1.1 的改动见 `docs/REGRESSION.md` §六，v1.2 见 §七。
 
 给一篇已发表论文，按 slot 路由调度 `integrity-auditor` 等 skill 的取证脚本，
 产出**带定量证据**的 HTML 质疑材料。三种模式：`quick` 单点质疑 / `full` 全文体检 / `defense` 应诉自证。
@@ -24,7 +26,7 @@ PubPeer 式的发表后质疑，难点不在"看出可疑"，而在**让质疑�
 
 这套 skill 把这三点做成硬门禁，而不是写成建议。
 
-## 四条硬门禁
+## 五条硬门禁
 
 | 门禁 | 判据 | 违反后果 |
 |---|---|---|
@@ -35,10 +37,11 @@ PubPeer 式的发表后质疑，难点不在"看出可疑"，而在**让质疑�
 | **G2 灰区升级** | dHash 16–60 必须自动跑 ORB；`>60` 不等于清白（同图旋转实测 107） | 本次输出无效 |
 | **G3 双数组隔离** | `candidates[]`（L1）与 `findings[]`（L2+ 带定量证据）物理分离 | **整份作废** |
 | **G4 等级不升格** | 写"确认"只允许：两次独立来源 / 作者承认 / 原始元数据仍无法解释 | 自动改回"疑似" |
+| **G5 调用级状态** | 每次调用落 `status`；`LOAD_FAILED` / `NO_INPUT` / `UNPARSED-DOMINANT` / `coverage.missing>0` 一律不得当"无命中" | 该 slot 标 `PARTIAL`，修完重跑 |
 
 **另有一条结构硬约束（lint 第 11 条）**：`slots_run + slots_skipped == slots_planned`，
 每个未执行的 slot 必须在 `slot_status[]` 里带 `status` + `reason`；零结论时报告顶部与 lite 版
-必须显示覆盖度摘要。**`findings: []` 必须显式写出**（缺键 → 渲染器退出码 2）。
+必须显示覆盖度摘要，且区分「完整执行 / 部分执行 / 未执行」。**`findings: []` 必须显式写出**（缺键 → 渲染器退出码 2）。
 
 ## 安装
 
@@ -47,7 +50,7 @@ PubPeer 式的发表后质疑，难点不在"看出可疑"，而在**让质疑�
 ```bash
 # 1) 装本 skill
 git clone https://github.com/yhn277/paper-forensics.git ~/.workbuddy/skills/paper-forensics
-#    （或用 zip：unzip paper-forensics-1.1.0.zip -d ~/.workbuddy/skills/）
+#    （或用 zip：unzip paper-forensics-1.2.0.zip -d ~/.workbuddy/skills/）
 
 # 2) 拉依赖（默认 dry-run，先看一眼计划）
 python ~/.workbuddy/skills/paper-forensics/scripts/fetch_deps.py
@@ -139,7 +142,7 @@ python scripts/render_report.py --ledger runs/<id>/ledger.json --out-dir runs/<i
 ## 报告里有什么
 
 - **页头**：文章信息 + 环境快照；有降级能力时挂红色横幅。
-- **覆盖度摘要**（v1.1 新增）：14 个 slot 执行几个 / 未执行几个 / 各自原因；零结论时
+- **覆盖度摘要**（v1.1 新增，v1.2 改措辞）：14 个 slot 完整执行 / 部分执行 / 未执行各几个 + 各自原因；零结论时
   固定提示"0 条 L2 不等于已排除"。lite 版同样有「本次覆盖」段。
 - **四个分节**：逻辑 / 图片 / 数据 / 其他。**没有疑点也写"无"，并注明检查范围**。
 - **人工复查区**：工具没能力的项目（条带级 / 拼接 / 流式 / 图号存在性），把**原图、原数据表、自查清单**摆出来，判断权交读者。
@@ -164,7 +167,7 @@ paper-forensics/
 ├── references/
 │   ├── routing.yaml             15 条 route + 三模式流水线 + guardrails / page_mapping / ledger_contract
 │   ├── paths.yaml               逻辑名 → 真路径（每条实测）
-│   ├── gates.md                 四条硬门禁（G1 四道）的可执行判定
+│   ├── gates.md                 五条硬门禁（G1 四道 + G5 调用级）的可执行判定
 │   ├── evidence-grading.md      L0–L3 / 疑似与确认 / defense 三段
 │   ├── gaps.md                  三处硬缺口的人工清单与话术边界
 │   ├── redlines.md              10 条红线 + 11 条 lint + schema 必填校验
@@ -182,6 +185,19 @@ paper-forensics/
 
 **会给出假安全感**（更要紧）：kp=0 的 ORB 静默通过、dHash>60 当独立、空白图 dHash=0 当强复用、panel_split 只切 1 块、没跑却写"无异常"。
 
+### v1.2 新增：调用级失败（同篇论文第二次实测，2026-12-09）
+
+| 现象 | 成因 | 后果 | v1.2 处置 |
+|---|---|---|---|
+| ORB 在中文目录下「0 命中」、exit 0 | `cv2.imread` 读不了非 ASCII 路径，返回 None 只写 stderr | 「加载失败」与「真阴性」完全同形；首轮 5 块全灭 | 自动暂存到 `%TEMP%`；`parse-orb` 识别 `could not load` → `LOAD_FAILED` |
+| 分块 ORB 漏跨块对 | 按图分块、每块单独调脚本 | 真命中若跨块就静默记「无命中」 | 补漏 + `coverage{requested, compared, missing}`，`missing>0` exit 3 |
+| 阈值以下无输出被当「未比较」 | ORB 只打印 `>= weak` 的配对 | 89 对真阴性误报成「未比较」 | 用调用入参记录 `mark_compared`，不从输出反推 |
+| 图全没加载时 `guard-kp` 判 OK | `kp` 为空 → `saturated` 为空 | 守卫替一次失败调用背书 | `kp` 为空判 `NO_INPUT` + exit 2 |
+| 面板命名一变，G1.c 全放行 | `n_unparsed` 只计数不阻断 | 169 对未经任何过滤 | `unparsed/in > 0.5` → `UNPARSED-DOMINANT` + exit 2 |
+| `channel_check` 域判定偏宽 | `spread>=15` 把 140×57 条带判成荧光 | 26 个「荧光」里混入条带 | 阈值 25 + 短边 ≥80 + 长宽比 ≤4，新增 `WEAK` 档 |
+
+**一句话**：v1.1 解决的是「slot 有没有跑」，v1.2 解决的是「这一次调用到底跑成没跑成」。
+
 ### v1.1 新增：工具判别力退化（COP1/Cell 实测，2026-12-08）
 
 | 工具 | 退化场景 | 实测数字 | v1.1 处置 |
@@ -195,7 +211,7 @@ paper-forensics/
 **不等于论文清白**——14 个 slot 只执行 6 个、8 个因无 XLSX / R 未装 / 无算法 / 无 ROI 未执行，
 4 项转人工复查（7 张原图内嵌）。v1.1 起报告强制列覆盖度，别再把"无"读成"已排除"。
 
-完整回归与边界见 `docs/REGRESSION.md`（v1.2 阴性对照在 §六）。
+完整回归与边界见 `docs/REGRESSION.md`（v1.1 阴性对照在 §六，v1.2 在 §七）。
 
 ## 参考
 

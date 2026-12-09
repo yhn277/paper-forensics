@@ -165,6 +165,10 @@
               "guard_status": {
                 "enum": ["SAME-SOURCE-ADJACENT", "KP-SATURATED", "OUT-OF-DOMAIN"],
                 "description": "G1.c/G1.d 命中标记。带此字段的条目不得进 findings[]，须降级到 candidates[]（lint 第 4 条）"
+              },
+              "tool_status": {
+                "enum": ["OK", "PARTIAL", "LOAD_FAILED", "NO_INPUT", "UNPARSED-DOMINANT"],
+                "description": "G5 调用级状态。非 OK 的条目不得进 findings[]（lint 第 4 条）；LOAD_FAILED / NO_INPUT / UNPARSED-DOMINANT 表示“没跑成”，不许写成“无命中”"
               }
             }
           },

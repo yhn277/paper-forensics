@@ -1,4 +1,4 @@
-# paper-forensics · routing.yaml v1.1
+# paper-forensics · routing.yaml v1.2
 # 基线：01-打假卷.md 第七节 v0.1。本版是**落地**，不是重写：
 #   - 保留全部 15 条 route 的 id / slot / never / evidence_level / gives；
 #   - 改动逐处标 [改] 并给理由：
@@ -52,6 +52,12 @@ constants:
   kp_saturation_min: 500      # kp >= 此值 → KP-SATURATED，matches 不作证据
   orb_max_dim: 1024           # 与 --max-dim 对齐；整图级必查饱和
   decimal: {digits: 2, min_class: 8, min_distinct: 6, ratio: 3.0}
+  # --- G5 调用级状态（2026-12-09 v1.2 新增）---
+  max_unparsed_ratio: 0.5     # 坐标解析失败占比 > 此值 → G1.c 未生效，退出码 2
+  domain_min_spread: 25       # guard-domain 阈值（v1.1 是 15，实测把 140x57 条带判成荧光）
+  domain_weak_ratio: 0.6      # spread 落在 15–25 → WEAK，仍不可用，需人工确认
+  domain_min_side: 80         # 短边 < 此值 → 条带/切片，直接 OUT-OF-DOMAIN
+  domain_max_aspect: 4        # 长宽比 > 此值 → 条带/切片，直接 OUT-OF-DOMAIN
 
 # 参数漂移：上游脚本默认值 ≠ 打假卷文档值。必须显式传，不许依赖默认值。
 # 实测（2026-12-05，Nature PDF 页图）：
@@ -94,6 +100,18 @@ guardrails:
     on_hit: "evidence.guard_status 落 ledger；该工具输出不得进 findings[]；lint 第 4 条复核"
     entry: "python scripts/run_tool.py guard-kp --stdout <orb.txt> --max-features 500"
     domain_entry: "python scripts/run_tool.py guard-domain --panels <dir> --out <domain.json>"
+  G5:
+    name: 调用级状态守卫
+    when: "每次外部脚本调用之后、写 ledger 之前"
+    rules:
+      - "status ∈ {OK, PARTIAL, LOAD_FAILED, NO_INPUT, UNPARSED-DOMINANT}，落 evidence.tool_status"
+      - "LOAD_FAILED：stdout 含 `could not load ... (cv2.imread returned None)` → 图没读进来，不得当 0 命中"
+      - "NO_INPUT：stdout 无任何 kp 行 → 守卫无输入，不得判 OK"
+      - "UNPARSED-DOMINANT：坐标解析失败占比 > max_unparsed_ratio → G1.c 等于没跑"
+      - "orb-batch 须给 coverage{requested, compared, missing}；missing > 0 不得当阴性"
+      - "Windows 下非 ASCII 路径必须先暂存到 %TEMP%（run_tool.py 自动做），否则 cv2 静默全灭"
+    on_hit: "该次调用作废，slot_status 标 PARTIAL 或 UNAVAILABLE；不许写“无命中”"
+    entry: "python scripts/run_tool.py orb-batch --pairs <keep.json> --tool <IA>/image_dup_orb.py --panels <dir> --out <orb.json>"
 
 enum:                    # 封闭枚举：14 个检测 slot + 1 个前置筛查
   - image.duplicate
@@ -496,7 +514,8 @@ pipelines:
          note: "[改]7 必须做：与 prompts/任务1-打假.md §2、00-测试总规划.md §风险4 一致；页→图映射见 page_mapping"}
       - {order: 4, do: "切面板", route: [R-IMG-03]}
       - {order: 5, do: "dHash 全比", route: [R-IMG-01]}
-      - {order: 6, do: "G1.c 过滤 + ORB 只打灰区（16–60）+ kp 守卫（orb-batch --resume）", route: [R-IMG-02]}
+      - {order: 6, do: "G1.c 过滤 + ORB 只打灰区（16–60）+ kp 守卫（orb-batch --resume；须 coverage.missing=0）", route: [R-IMG-02],
+         note: "[改]8 非 ASCII 路径由 run_tool 自动暂存到 %TEMP%；LOAD_FAILED / NO_INPUT / missing>0 一律不得当“无命中”"}
       - {order: 7, do: "数字五扫", route: [R-NUM-01, R-NUM-02, R-NUM-05]}
       - {order: 8, do: "n 与 p 核对", route: [R-NUM-04, R-NUM-03]}
       - {order: 9, do: "引用与图号", route: [R-REF-01, R-FIG-01]}
@@ -505,6 +524,7 @@ pipelines:
     stop_if:
       - "G1 命中（kp<50）→ 该图转人工，其余继续"
       - "G1.c / G1.d 命中 → 该图对/该标签转 candidates，不进 findings，其余继续"
+      - "G5 命中（LOAD_FAILED / NO_INPUT / UNPARSED-DOMINANT / coverage.missing>0）→ 该次调用作废，slot 标 PARTIAL，不许写“无命中”"
       - "G3 命中（L1 进 findings）→ 整份作废，回退重排"
       - "openpyxl 缺失 → 数字轨全部 UNAVAILABLE，报告顶部挂横幅"
       - "slots_skipped > 0 但 ledger 无 slot_status[] / run.degraded[] → lint 11 FAIL，不许出报告"

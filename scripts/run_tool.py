@@ -43,8 +43,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # G1.c 默认参数，与 routing.yaml:constants 对齐
@@ -66,6 +68,9 @@ ORB_PAIR_RE = re.compile(
 DHASH_PAIR_RE = re.compile(
     rf"^\s*(\S+\.{IMG_EXT})\s+(\S+\.{IMG_EXT})\s+(\d+)\s+(\d+)\s*(.*)$", re.I
 )
+# image_dup_orb.py 对加载失败的图只往 stderr 写一行、然后 exit 0。
+# 不识别它，"图全没读进来"与"读进来了但没命中"在 stdout 上完全同形（2026-12-09 实测）。
+LOAD_FAIL_RE = re.compile(r"could not load\s+(.+?)\s+\(cv2\.imread returned None\)", re.I)
 
 
 def out_json(obj, dest: str | None) -> None:
@@ -102,11 +107,21 @@ def parse_orb(txt: str) -> dict:
                           "matches": int(m.group(3)), "orient": m.group(4),
                           "flag": m.group(5).strip()})
     flagged = [p for p in pairs if p["flag"] and "weak" not in p["flag"].lower()]
+    load_failed = [m.group(1) for m in LOAD_FAIL_RE.finditer(txt)]
+    # 调用级状态：区分「没跑成」与「跑了没命中」。三者不可混为一谈。
+    if load_failed:
+        status = "LOAD_FAILED" if not pairs else "PARTIAL"
+    elif not kp and not pairs:
+        status = "NO_INPUT"
+    else:
+        status = "OK"
     return {"kp": kp, "pairs": pairs,
             "n_pairs": len(pairs), "flagged": flagged,
             "n_flagged": len(flagged),
             "kp_min": min(kp.values()) if kp else None,
-            "kp_max": max(kp.values()) if kp else None}
+            "kp_max": max(kp.values()) if kp else None,
+            "load_failed": load_failed, "n_load_failed": len(load_failed),
+            "status": status}
 
 
 def parse_dhash(txt: str) -> dict:
@@ -132,6 +147,13 @@ def cmd_parse_orb(args) -> int:
     out_json(parsed, args.out)
     brief(f"ORB：{parsed['n_pairs']} 对，flag {parsed['n_flagged']} 对，"
           f"kp {parsed['kp_min']}–{parsed['kp_max']}")
+    if parsed["n_load_failed"]:
+        brief(f"✗ {parsed['n_load_failed']} 张图加载失败（cv2.imread returned None）"
+              f"——本次 ORB 结果不完整，不得当作“无命中”")
+        return 2
+    if parsed["status"] == "NO_INPUT":
+        brief("✗ stdout 里既无 kp 行也无配对行：参数错或图全未读入，不得当作“无命中”")
+        return 2
     return 1 if parsed["n_flagged"] else 0
 
 
@@ -233,12 +255,25 @@ def cmd_filter_adjacent(args) -> int:
         "params": {"min_gutter_px": args.gutter, "gap_tolerance": args.gap_tol,
                    "gap_threshold_px": tol,
                    "gap_formula": "2 * min_gutter_px + gap_tolerance",
-                   "aspect_max": args.aspect_max, "small_max_px": args.small_max},
+                   "aspect_max": args.aspect_max, "small_max_px": args.small_max,
+                   "max_unparsed_ratio": args.max_unparsed_ratio},
         "n_in": len(pairs), "n_keep": len(keep), "n_dropped": len(dropped),
         "n_unparsed": unknown,
         "keep": keep, "dropped": dropped,
         "note": "dropped[] 必须写 candidates[]（source=kp_guard），不进 G2 的 ORB 队列",
     }
+    ratio = unknown / max(1, len(pairs))
+    result["unparsed_ratio"] = round(ratio, 3)
+    if ratio > args.max_unparsed_ratio:
+        # 坐标解析不出来时本守卫等于没跑；放行 169 对会让 G1.c 静默失效
+        result["status"] = "UNPARSED-DOMINANT"
+        result["note"] = ("坐标解析失败占比超阈值：G1.c 实际未生效。"
+                          "检查面板命名是否仍为 <parent>_panel_<i>_y<y1>-<y2>_x<x1>-<x2>.png")
+        out_json(result, args.out)
+        brief(f"✗ G1.c 未生效：坐标解析失败 {unknown}/{len(pairs)}（{ratio:.0%}）"
+              f" > {args.max_unparsed_ratio:.0%}，不得把结果当“已过滤”")
+        return 2
+    result["status"] = "OK"
     out_json(result, args.out)
     brief(f"G1.c：{len(pairs)} 对 → 保留 {len(keep)} / 拦下 {len(dropped)}"
           f"（坐标解析失败 {unknown} 对，按保留处理）")
@@ -251,6 +286,17 @@ def cmd_guard_kp(args) -> int:
     if txt is None:
         return 2
     parsed = parse_orb(txt)
+    if not parsed["kp"]:
+        # 一张图都没读到 kp：守卫无输入。此时若判 OK，等于替一次失败的调用背书。
+        out_json({"guard": "G1.d/KP-SATURATED", "verdict": "NO_INPUT",
+                  "max_features": args.max_features,
+                  "load_failed": parsed["load_failed"],
+                  "n_load_failed": parsed["n_load_failed"],
+                  "note": ("stdout 里没有任何 kp 行：图全未加载（cv2 非 ASCII 路径）"
+                           "或参数错。守卫无法判定，不得当作 OK")}, args.out)
+        brief(f"✗ 没有任何 kp 行（加载失败 {parsed['n_load_failed']} 张）："
+              "守卫无输入，不得当 OK")
+        return 2
     saturated = {k: v for k, v in parsed["kp"].items() if v >= args.max_features}
     low = {k: v for k, v in parsed["kp"].items() if v < 50}
     result = {
@@ -258,18 +304,33 @@ def cmd_guard_kp(args) -> int:
         "max_features": args.max_features,
         "kp": parsed["kp"], "n_images": len(parsed["kp"]),
         "saturated": saturated, "kp_below_50": low,
+        "load_failed": parsed["load_failed"],
+        "n_load_failed": parsed["n_load_failed"],
+        "status": "PARTIAL" if parsed["n_load_failed"] else "OK",
         "verdict": "NO-DISCRIMINATIVE-POWER" if saturated else "OK",
         "note": ("逐图 kp 达到 nfeatures 上限，ORB 特征被截断，matches 不再反映内容重合度；"
                  "该次 ORB 结果不得进 findings[]（实测 7 主图 21 对 9 对假阳性）"
                  if saturated else "未发现 kp 饱和"),
     }
     out_json(result, args.out)
-    brief(f"G1.d：{len(parsed['kp'])} 张图，饱和 {len(saturated)}，kp<50 {len(low)}")
+    brief(f"G1.d：{len(parsed['kp'])} 张图，饱和 {len(saturated)}，kp<50 {len(low)}，"
+          f"加载失败 {parsed['n_load_failed']}")
+    if parsed["n_load_failed"]:
+        brief("✗ 有图未加载，kp 覆盖不完整；先修路径再判定")
+        return 2
     return 3 if (saturated or low) else 0
 
 
 def cmd_guard_domain(args) -> int:
-    """适用域粗判：只读图，不做取证。三通道均值接近 → 非荧光面板。"""
+    """适用域粗判：只读图，不做取证。
+
+    三重粗筛，任一不过即不可用：
+      ① 短边 >= min_side  —— 排除 140x57 这类条带/切片；
+      ② 长宽比 <= max_aspect —— 排除长条视野；
+      ③ 通道均值差 >= min_spread —— 排除中性色（箱线图/示意图/WB/照片）。
+    spread 落在 weak_ratio*min_spread ~ min_spread 之间标 WEAK：仍算不可用，但单独计数，
+    提示可能是弱荧光、需人工确认。宁可错杀，不许把条带当显微图。
+    """
     try:
         from PIL import Image, ImageStat
     except ImportError:
@@ -284,34 +345,100 @@ def cmd_guard_domain(args) -> int:
     if not files:
         brief(f"没有可读面板：{p.as_posix()}")
         return 2
-    result, counts = {}, {"FLUORESCENCE": 0, "OUT-OF-DOMAIN": 0, "UNKNOWN": 0}
+    result = {}
+    counts = {"FLUORESCENCE": 0, "WEAK": 0, "OUT-OF-DOMAIN": 0, "UNKNOWN": 0}
+    weak_line = args.min_spread * args.weak_ratio
     for f in files:
         try:
             with Image.open(f) as im:
+                w, h = im.size
                 rgb = im.convert("RGB")
                 means = ImageStat.Stat(rgb).mean
             spread = max(means) - min(means)
-            # 荧光显微图通常有明显通道优势；中性色/等通道图多为箱线图、示意图、WB、照片
-            status = "FLUORESCENCE" if spread >= args.min_spread else "OUT-OF-DOMAIN"
-            result[f.name] = {"status": status, "channel_spread": round(spread, 2),
-                              "means": [round(x, 1) for x in means]}
+            aspect = max(w, h) / max(1, min(w, h))
+            if min(w, h) < args.min_side:
+                status, reason = "OUT-OF-DOMAIN", f"短边 {min(w, h)} px < {args.min_side}，非视野尺度"
+            elif aspect > args.max_aspect:
+                status, reason = ("OUT-OF-DOMAIN",
+                                  f"长宽比 {aspect:.1f} > {args.max_aspect}，条带/切片而非视野")
+            elif spread >= args.min_spread:
+                status, reason = "FLUORESCENCE", None
+            elif spread >= weak_line:
+                status, reason = ("WEAK",
+                                  f"spread {spread:.1f} 落在 {weak_line:.0f}–{args.min_spread:.0f}，弱荧光待人工确认")
+            else:
+                status, reason = "OUT-OF-DOMAIN", f"spread {spread:.1f} < {weak_line:.0f}，近中性色"
+            item = {"status": status, "channel_spread": round(spread, 2),
+                    "size": [w, h], "aspect": round(aspect, 2),
+                    "means": [round(x, 1) for x in means]}
+            if reason:
+                item["reason"] = reason
+            result[f.name] = item
         except Exception as e:
             result[f.name] = {"status": "UNKNOWN", "error": str(e)[:120]}
         counts[result[f.name]["status"]] += 1
-    out_json({"guard": "G1.d/OUT-OF-DOMAIN", "min_channel_spread": args.min_spread,
-              "counts": counts, "panels": result,
-              "note": "OUT-OF-DOMAIN / UNKNOWN 的 channel_check 标签只进 candidates[]"}, args.out)
-    brief(f"G1.d 适用域：荧光 {counts['FLUORESCENCE']} / 越域 {counts['OUT-OF-DOMAIN']}"
-          f" / 未知 {counts['UNKNOWN']}（阈值 spread>= {args.min_spread}）")
+    out_json({"guard": "G1.d/OUT-OF-DOMAIN",
+              "params": {"min_channel_spread": args.min_spread,
+                         "weak_ratio": args.weak_ratio,
+                         "min_side_px": args.min_side,
+                         "max_aspect": args.max_aspect},
+              "counts": counts, "n_usable": counts["FLUORESCENCE"],
+              "panels": result,
+              "note": ("只有 FLUORESCENCE 可进 channel_check；WEAK / OUT-OF-DOMAIN / UNKNOWN "
+                       "的标签一律只进 candidates[]")}, args.out)
+    brief(f"G1.d 适用域：可用 {counts['FLUORESCENCE']} / 弱 {counts['WEAK']}"
+          f" / 越域 {counts['OUT-OF-DOMAIN']} / 未知 {counts['UNKNOWN']}"
+          f"（spread>={args.min_spread}，短边>={args.min_side}，aspect<={args.max_aspect}）")
     return 0
 
 
 # --------------------------------------------------------------- 批量调度
+def has_non_ascii(s: str) -> bool:
+    return any(ord(c) > 127 for c in s)
+
+
+def stage_ascii_root(root: Path) -> tuple[Path, Path | None]:
+    """cv2.imread 在 Windows 上读不了非 ASCII 路径：返回 None，脚本仍 exit 0。
+
+    把 --panels 复制到 %TEMP% 下的 ASCII 路径再跑，返回 (可用根, 临时根或 None)。
+    只复制、不改内容；调用方负责 rmtree。
+    """
+    if not has_non_ascii(str(root.resolve())):
+        return root, None
+    tmp = Path(tempfile.mkdtemp(prefix="pf_ascii_"))
+    if root.is_dir():
+        dst = tmp / "panels"
+        shutil.copytree(root, dst)
+    else:
+        dst = tmp / ("img" + root.suffix.lower())
+        shutil.copy2(root, dst)
+    brief(f"路径含非 ASCII 字符 → 已暂存到 {dst.as_posix()}（cv2 读不了中文路径）")
+    return dst, tmp
+
+
+def _orb_call(files: list[Path], tool: Path, args) -> dict:
+    """调一次外部 ORB 脚本，返回 parse_orb 结果；超时/异常抛 RuntimeError。"""
+    cmd = [sys.executable, tool.as_posix(), *[q.as_posix() for q in files],
+           "--strong", str(args.strong), "--weak", str(args.weak),
+           "--max-features", str(args.max_features), "--ratio", str(args.ratio)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=args.timeout)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"超时 {args.timeout}s（{len(files)} 图）") from e
+    except Exception as e:
+        raise RuntimeError(f"调用失败：{e}") from e
+    return parse_orb(r.stdout or "")
+
+
 def cmd_orb_batch(args) -> int:
     """分块调外部 image_dup_orb.py，状态文件支持断点续跑。
 
-    仍是「调度」：ORB 特征由外部脚本算，本脚本只负责把 N 张图分成块、
-    一次调用、解析 stdout、把结果对齐回要求的图对。
+    仍是「调度」：ORB 特征由外部脚本算，本脚本只负责分块、调用、解析、对齐。
+    v1.2 起补三件事，否则「没跑成」会被记成「没命中」：
+      · 非 ASCII 路径自动暂存到 %TEMP%（cv2.imread 对中文路径返回 None 且 exit 0）；
+      · 分块后对跨块的目标对补跑，coverage.missing 必须为 0；
+      · load_failed > 0 或 missing > 0 → 非 0 退出，不许当阴性。
     """
     pairs = load_pairs(args.pairs)
     if pairs is None:
@@ -320,62 +447,125 @@ def cmd_orb_batch(args) -> int:
     if not tool.is_file():
         brief(f"外部脚本不存在：{tool.as_posix()}（先跑 fetch_deps.py --yes）")
         return 2
-    wanted = {(Path(p["a"]).name, Path(p["b"]).name) for p in pairs}
-    wanted |= {(b, a) for a, b in wanted}
-    root = Path(args.panels)
-    imgs = sorted({q for q in root.rglob("*") if q.is_file()
-                   and q.suffix.lower() in (".png", ".jpg", ".jpeg", ".tif", ".tiff")})
-    # 只保留出现在目标图对里的文件，避免把无关面板塞进同一批
-    targets = sorted({q for q in imgs if any(q.name in pair for pair in wanted)})
-    if not targets:
-        brief("目标图对里的文件在 --panels 下都找不到")
-        return 2
 
-    chunks = [targets[i:i + args.chunk_size] for i in range(0, len(targets), args.chunk_size)]
-    state_path = Path(args.state) if args.state else None
-    done: dict[str, str] = {}
-    if state_path and state_path.is_file() and args.resume:
-        try:
-            done = json.loads(state_path.read_text(encoding="utf-8")).get("done_chunks", {})
-            brief(f"断点续跑：已完成 {len(done)}/{len(chunks)} 块")
-        except Exception as e:
-            brief(f"state 读不了，从头跑：{e}")
+    wanted = {frozenset((Path(p["a"]).name, Path(p["b"]).name)) for p in pairs}
+    root, tmp_root = stage_ascii_root(Path(args.panels))
+    try:
+        imgs = sorted({q for q in root.rglob("*") if q.is_file()
+                       and q.suffix.lower() in (".png", ".jpg", ".jpeg", ".tif", ".tiff")})
+        name_to_path = {q.name: q for q in imgs}
+        targets = sorted({q for q in imgs if any(q.name in pair for pair in wanted)})
+        if not targets:
+            brief("目标图对里的文件在 --panels 下都找不到")
+            return 2
 
-    collected: list[dict] = []
-    for idx, chunk in enumerate(chunks):
-        key = str(idx)
-        if key in done:
-            continue
-        cmd = [sys.executable, tool.as_posix(), *[q.as_posix() for q in chunk],
-               "--strong", str(args.strong), "--weak", str(args.weak),
-               "--max-features", str(args.max_features), "--ratio", str(args.ratio)]
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=args.timeout)
-            txt = r.stdout or ""
-            parsed = parse_orb(txt)
+        chunks = [targets[i:i + args.chunk_size]
+                  for i in range(0, len(targets), args.chunk_size)]
+        state_path = Path(args.state) if args.state else None
+        done: dict[str, str] = {}
+        collected: list[dict] = []
+        compared: set[frozenset] = set()
+        load_failed = 0
+
+        def mark_compared(files: list[Path]) -> None:
+            """ORB 只打印 >= weak 的配对；低于阈值的对不出现在 stdout，但确实比较过。
+
+            所以「比较过」必须由调用入参记录，不能从输出反推——否则 89 对真阴性会被
+            误报成「未比较」（2026-12-09 实测踩到）。
+            """
+            names = [f.name for f in files]
+            for i in range(len(names)):
+                for j in range(i + 1, len(names)):
+                    compared.add(frozenset((names[i], names[j])))
+
+        if state_path and state_path.is_file() and args.resume:
+            try:
+                st = json.loads(state_path.read_text(encoding="utf-8"))
+                done = st.get("done_chunks", {})
+                if st.get("n_requested") == len(wanted):
+                    collected = st.get("pairs", [])
+                    compared = {frozenset(x) for x in st.get("compared", [])}
+                brief(f"断点续跑：已完成 {len(done)}/{len(chunks)} 块，"
+                      f"缓存 {len(collected)} 对 / 已比较 {len(compared)} 对")
+            except Exception as e:
+                brief(f"state 读不了，从头跑：{e}")
+
+        def save_state() -> None:
+            if not state_path:
+                return
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            state_path.write_text(json.dumps(
+                {"n_requested": len(wanted), "done_chunks": done, "pairs": collected,
+                 "compared": [sorted(x) for x in compared]},
+                ensure_ascii=False, indent=2), encoding="utf-8")
+
+        for idx, chunk in enumerate(chunks):
+            key = str(idx)
+            if key in done:
+                mark_compared(chunk)
+                continue
+            try:
+                parsed = _orb_call(chunk, tool, args)
+            except RuntimeError as e:
+                brief(f"块 {idx + 1}/{len(chunks)} {e}；已完成块已写入 state，加 --resume 续跑")
+                return 2
+            mark_compared(chunk)
             collected.extend(parsed["pairs"])
+            load_failed += parsed["n_load_failed"]
             done[key] = f"{len(chunk)} imgs / {parsed['n_pairs']} pairs"
-            brief(f"块 {idx + 1}/{len(chunks)}：{len(chunk)} 图，{parsed['n_pairs']} 对")
-            if state_path:
-                state_path.parent.mkdir(parents=True, exist_ok=True)
-                state_path.write_text(json.dumps({"done_chunks": done}, ensure_ascii=False, indent=2),
-                                      encoding="utf-8")
-        except subprocess.TimeoutExpired:
-            brief(f"块 {idx + 1} 超时 {args.timeout}s；已完成块写入 state，加 --resume 续跑")
-            return 2
-        except Exception as e:
-            brief(f"块 {idx + 1} 调用失败：{e}")
-            return 2
+            brief(f"块 {idx + 1}/{len(chunks)}：{len(chunk)} 图，{parsed['n_pairs']} 对"
+                  + (f"，加载失败 {parsed['n_load_failed']}" if parsed["n_load_failed"] else ""))
+            save_state()
 
-    hit = [p for p in collected if (p["a"], p["b"]) in wanted or (p["b"], p["a"]) in wanted]
-    flagged = [p for p in hit if p["flag"] and "weak" not in p["flag"].lower()]
-    out_json({"n_chunks": len(chunks), "n_targets": len(targets),
-              "n_pairs_returned": len(collected), "n_pairs_wanted": len(hit),
-              "flagged": flagged, "n_flagged": len(flagged),
-              "pairs": hit, "done_chunks": done}, args.out)
-    brief(f"orb-batch 完成：{len(hit)} 对命中目标，flag {len(flagged)} 对")
-    return 1 if flagged else 0
+        def pair_key(p: dict) -> frozenset:
+            """脚本 stdout 里的路径可能是绝对路径，wanted 里是 basename：必须归一化再比。"""
+            return frozenset((Path(p["a"]).name, Path(p["b"]).name))
+
+        missing = sorted(wanted - compared, key=lambda s: sorted(s))
+        if missing:
+            brief(f"补漏：{len(missing)} 对跨块未比较，按图分组补跑")
+            for i in range(0, len(missing), args.chunk_size):
+                group = missing[i:i + args.chunk_size]
+                names = {n for pair in group for n in pair}
+                files = [name_to_path[n] for n in names if n in name_to_path]
+                if len(files) < 2:
+                    continue
+                try:
+                    parsed = _orb_call(files, tool, args)
+                except RuntimeError as e:
+                    brief(f"补漏组 {i // args.chunk_size + 1} {e}")
+                    continue
+                mark_compared(files)
+                collected.extend(parsed["pairs"])
+                load_failed += parsed["n_load_failed"]
+
+        unresolved = sorted(wanted - compared, key=lambda s: sorted(s))
+        hit = [p for p in collected if pair_key(p) in wanted]
+        flagged = [p for p in hit if p["flag"] and "weak" not in p["flag"].lower()]
+        cov = {"requested": len(wanted), "compared": len(wanted & compared),
+               "missing": len(unresolved),
+               "missing_pairs": [sorted(x) for x in unresolved[:20]]}
+        out_json({"n_chunks": len(chunks), "n_targets": len(targets),
+                  "n_pairs_returned": len(collected),
+                  "n_pairs_requested": len(wanted),
+                  "n_pairs_compared": cov["compared"],
+                  "coverage": cov,
+                  "n_load_failed": load_failed,
+                  "flagged": flagged, "n_flagged": len(flagged),
+                  "pairs": hit, "done_chunks": done,
+                  "status": "PARTIAL" if (unresolved or load_failed) else "OK"}, args.out)
+        brief(f"orb-batch：目标 {len(wanted)} 对，已比较 {cov['compared']} 对，"
+              f"未比较 {len(unresolved)} 对，加载失败 {load_failed} 张，flag {len(flagged)} 对")
+        if load_failed:
+            brief("✗ 有图加载失败：结果不完整，不得当作“无命中”")
+            return 2
+        if unresolved:
+            brief(f"✗ {len(unresolved)} 对始终未比较（图缺失或补漏失败）：不得当作“无命中”")
+            return 3
+        return 1 if flagged else 0
+    finally:
+        if tmp_root is not None:
+            shutil.rmtree(tmp_root, ignore_errors=True)
 
 
 # --------------------------------------------------------------- CLI
@@ -401,6 +591,8 @@ def main() -> int:
     p.add_argument("--aspect-max", type=int, default=DEFAULT_ASPECT_MAX)
     p.add_argument("--small-max", type=int, default=DEFAULT_SMALL_MAX,
                    help="同父图内长边 <= 此值判小图元重复（默认 200 px）")
+    p.add_argument("--max-unparsed-ratio", type=float, default=0.5,
+                   help="坐标解析失败占比超过此值 → G1.c 视为未生效，退出码 2")
     p.set_defaults(func=cmd_filter_adjacent)
 
     p = sub.add_parser("guard-kp", help="G1.d kp 饱和守卫")
@@ -412,8 +604,14 @@ def main() -> int:
     p = sub.add_parser("guard-domain", help="G1.d channel_check 适用域守卫")
     p.add_argument("--panels", required=True)
     p.add_argument("--out")
-    p.add_argument("--min-spread", type=float, default=15.0,
-                   help="三通道均值差 >= 此值才可能是荧光图；保守取值")
+    p.add_argument("--min-spread", type=float, default=25.0,
+                   help="三通道均值差 >= 此值才可能是荧光图（v1.2 由 15 提到 25）")
+    p.add_argument("--weak-ratio", type=float, default=0.6,
+                   help="spread 落在 ratio*min_spread ~ min_spread 之间标 WEAK（仍不可用）")
+    p.add_argument("--min-side", type=int, default=80,
+                   help="短边 < 此值判条带/切片，直接 OUT-OF-DOMAIN")
+    p.add_argument("--max-aspect", type=float, default=4.0,
+                   help="长宽比 > 此值判条带/切片，直接 OUT-OF-DOMAIN")
     p.set_defaults(func=cmd_guard_domain)
 
     p = sub.add_parser("orb-batch", help="ORB 灰区分块调度 + 断点续跑")
