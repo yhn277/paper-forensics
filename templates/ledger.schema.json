@@ -93,7 +93,22 @@
           "location": {"type": "object"},
           "note": {"type": "string"},
           "source": {"type": "string", "description": "pre.image_candidates | manual_checklist | kp_guard | MISSING_ASSET"},
-          "evidence_level": {"enum": ["L0", "L1", "L1p"]}
+          "evidence_level": {"enum": ["L0", "L1", "L1p"]},
+          "images": {
+            "type": "array",
+            "description": "可选。候选行可直接点开的图；由 backfill_candidate_images.py 从 location.panel 回填。缺失时渲染成「无可用图（资产缺失）」，不影响出报告",
+            "items": {
+              "type": "object",
+              "required": ["path"],
+              "properties": {
+                "path": {"type": "string", "description": "相对 run_dir 的路径，如 panels/Fig3/xxx.png"},
+                "caption": {"type": ["string", "null"]},
+                "side": {"enum": ["a", "b", "figure", null]},
+                "recovered": {"type": "boolean", "description": "按文件名坐标重裁（非比对原件）"}
+              }
+            }
+          },
+          "images_note": {"type": ["string", "null"], "description": "无图原因；有 images 时可为空"}
         }
       }
     },

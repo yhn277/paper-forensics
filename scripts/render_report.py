@@ -605,20 +605,174 @@ def render_manual(ledger: dict, base: Path, embed: bool) -> str:
             + "".join(cards) + "</section>")
 
 
-def render_candidates(ledger: dict) -> str:
+def _panel_short(cap: str) -> str:
+    m = re.search(r"(_panel_\d+)", cap or "")
+    return m.group(1).lstrip("_") if m else Path(cap or "").stem[:20]
+
+
+def _cand_meta(c: dict) -> list[list[str]]:
+    """弹窗元数据条：能拿到哪个写哪个，拿不到写「未取」。"""
+    note = c.get("note") or ""
+    out = [["slot", str(c.get("slot") or "未取")],
+           ["来源", str(c.get("source") or "未取")],
+           ["证据级", str(c.get("evidence_level") or "未取")]]
+    for label, pat in (("dHash", r"dHash=(\d+)"),
+                       ("matches", r"matches=(\d+)"),
+                       ("orient", r"orient=(same|mirror)"),
+                       ("坐标间隙", r"x_gap=(\d+), y_gap=(\d+)"),
+                       ("guard", r"(SAME-SOURCE-ADJACENT|KP-SATURATED|OUT-OF-DOMAIN)")):
+        m = re.search(pat, note)
+        if m:
+            out.append([label, m.group(1) if m.lastindex == 1 else " / ".join(m.groups())])
+    return out
+
+
+def render_candidates(ledger: dict, base: Path, embed: bool) -> str:
+    """候选清单：位置列带缩略图 + 可点 chip，弹窗里并排看 A/B。
+
+    图片只从 `images[]` 来（回填脚本负责把 location.panel 解析成它）——
+    渲染器**不 split(" × ")**，避免依赖隐式分隔符。
+    """
     cs = ledger.get("candidates", []) or []
     if not cs:
         return ""
-    rows = "".join(
-        f"<tr><td>{esc(c.get('id'))}</td><td>{esc(c.get('slot'))}</td>"
-        f"<td>{esc(c.get('location', {}).get('figure') if isinstance(c.get('location'), dict) else '')}</td>"
-        f"<td>{esc(c.get('note'))}</td><td><span class='tag'>{esc(c.get('source'))}</span></td></tr>"
-        for c in cs)
+    rows: list[str] = []
+    data: dict[str, dict] = {}
+    for c in cs:
+        cid = str(c.get("id") or "")
+        loc = c.get("location") if isinstance(c.get("location"), dict) else {}
+        thumbs: list[str] = []
+        payload: list[dict] = []
+        for i, im in enumerate(c.get("images") or []):
+            src = resolve_img(im.get("path") or "", base)
+            if not src:
+                continue
+            side = im.get("side") or ("a" if i == 0 else "b")
+            tid = f"t-{cid}-{side}"
+            cap = im.get("caption") or src.name
+            thumbs.append(
+                f'<div class="thumb-cell">'
+                f'<button type="button" class="thumb" data-cand="{esc(cid)}" '
+                f'data-side="{esc(side)}" title="点开看图：{esc(cap)}">'
+                f'<img id="{esc(tid)}" src="{img_tag(src, embed)}" '
+                f'alt="{esc(cap)}" loading="lazy"></button>'
+                f'<span class="chip">{esc(side.upper())} · {esc(_panel_short(cap))}</span></div>')
+            payload.append({"key": tid, "caption": cap,
+                            "note": "重裁（非比对原件）" if im.get("recovered") else ""})
+        if not thumbs:
+            thumbs.append('<span class="no-img">无可用图（资产缺失）</span>')
+            if c.get("images_note"):
+                thumbs.append(f'<span class="no-img-why">{esc(c["images_note"])}</span>')
+        th = "".join(thumbs)
+        fig = str(loc.get("figure") or "")
+        data[cid] = {
+            "title": " · ".join(x for x in (cid, c.get("slot"), fig) if x),
+            "images": payload,
+            "meta": _cand_meta(c),
+            "note": c.get("note") or "",
+            "side": fig,
+        }
+        rows.append(
+            f'<tr data-cid="{esc(cid)}"><td>{esc(cid)}</td><td>{esc(c.get("slot"))}</td>'
+            f'<td class="loc"><div class="thumbs">{th}</div>'
+            f'<div class="locfig">{esc(fig)}</div></td>'
+            f'<td>{esc(c.get("note"))}</td>'
+            f'<td><span class="tag">{esc(c.get("source"))}</span></td></tr>')
+
+    js = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
     return (f'<section class="chapter" id="sec-candidates"><h2>候选清单（不构成疑点）</h2>'
             f'<div class="chapter-note">这些是未达 L2 的线索：只有定位、没有分值，'
-            f'或来自前置筛查 / 人工清单。按规则不得写成“疑点”。</div>'
-            f'<table class="cand"><thead><tr><th>编号</th><th>slot</th><th>位置</th>'
-            f'<th>说明</th><th>来源</th></tr></thead><tbody>{rows}</tbody></table></section>')
+            f'或来自前置筛查 / 人工清单。按规则不得写成“疑点”。'
+            f'<strong>点缩略图可直接看工具比对过的那张图</strong>（跨图对并排 A/B）。</div>'
+            f'<table class="cand"><thead><tr><th>编号</th><th>slot</th><th>位置（可点开看图）</th>'
+            f'<th>说明</th><th>来源</th></tr></thead><tbody>{"".join(rows)}</tbody></table>'
+            # cand-data 必须先于弹窗脚本：脚本里要读它，顺序反了就永远拿到空对象
+            f'<script type="application/json" id="cand-data">{js}</script>'
+            f'{_cand_dialog()}'
+            f'</section>')
+
+
+def _cand_dialog() -> str:
+    return """
+<dialog id="cand-dlg" aria-modal="true" role="dialog" aria-labelledby="dlg-title">
+  <header class="dlg-head"><h3 id="dlg-title"></h3>
+    <button type="button" id="dlg-close" aria-label="关闭">×</button></header>
+  <div id="dlg-grid" class="dlg-grid"></div>
+  <dl id="dlg-meta" class="dlg-meta"></dl>
+  <p id="dlg-note" class="dlg-note"></p>
+  <footer class="dlg-foot">
+    <button type="button" id="dlg-zoom">原尺寸</button>
+    <a id="dlg-dl" download>下载原图</a>
+  </footer>
+</dialog>
+<script>
+(function () {
+  var dlg = document.getElementById('cand-dlg');
+  if (!dlg || !dlg.showModal) return;
+  var store = document.getElementById('cand-data');
+  var DATA = {};
+  try { DATA = JSON.parse(store.textContent || '{}'); } catch (e) { DATA = {}; }
+  var grid = document.getElementById('dlg-grid');
+  var title = document.getElementById('dlg-title');
+  var meta = document.getElementById('dlg-meta');
+  var note = document.getElementById('dlg-note');
+  var dl = document.getElementById('dlg-dl');
+  var zoomBtn = document.getElementById('dlg-zoom');
+  var lastFocus = null, zoomed = false;
+
+  function open(id) {
+    var d = DATA[id];
+    if (!d) return;
+    lastFocus = document.activeElement;
+    title.textContent = d.title || id;
+    grid.innerHTML = '';
+    grid.classList.toggle('zoomed', false);
+    zoomed = false;
+    zoomBtn.textContent = '原尺寸';
+    (d.images || []).forEach(function (im) {
+      var el = document.getElementById(im.key);
+      var fig = document.createElement('figure');
+      var img = document.createElement('img');
+      if (el) img.src = el.src;
+      img.alt = im.caption || '';
+      var cap = document.createElement('figcaption');
+      cap.textContent = (im.caption || '') + (im.note ? '（' + im.note + '）' : '');
+      fig.appendChild(img); fig.appendChild(cap);
+      grid.appendChild(fig);
+    });
+    meta.innerHTML = '';
+    (d.meta || []).forEach(function (kv) {
+      var dt = document.createElement('dt'); dt.textContent = kv[0];
+      var dd = document.createElement('dd'); dd.textContent = kv[1] || '未取';
+      meta.appendChild(dt); meta.appendChild(dd);
+    });
+    note.textContent = d.note || '';
+    var first = document.querySelector('[data-cand="' + id + '"] img');
+    if (first) { dl.href = first.src; dl.download = (d.images[0] && d.images[0].caption) || 'image.png'; }
+    else { dl.removeAttribute('href'); }
+    dlg.showModal();
+    document.body.classList.add('dlg-open');
+    document.getElementById('dlg-close').focus();
+  }
+  function close() {
+    dlg.close();
+    document.body.classList.remove('dlg-open');
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+  document.querySelectorAll('.thumb').forEach(function (b) {
+    b.addEventListener('click', function () { open(b.getAttribute('data-cand')); });
+  });
+  document.getElementById('dlg-close').addEventListener('click', close);
+  dlg.addEventListener('click', function (e) { if (e.target === dlg) close(); });
+  dlg.addEventListener('close', function () { document.body.classList.remove('dlg-open'); });
+  zoomBtn.addEventListener('click', function () {
+    zoomed = !zoomed;
+    grid.classList.toggle('zoomed', zoomed);
+    zoomBtn.textContent = zoomed ? '适应窗口' : '原尺寸';
+  });
+})();
+</script>
+"""
 
 
 def render_chart(findings: list[dict]) -> str:
@@ -863,7 +1017,7 @@ def build_html(ledger: dict, base: Path, embed: bool) -> str:
         "{{TOC}}": render_toc(ledger),
         "{{SECTIONS}}": render_sections(ledger, base, embed),
         "{{MANUAL}}": render_manual(ledger, base, embed),
-        "{{CANDIDATES}}": render_candidates(ledger),
+        "{{CANDIDATES}}": render_candidates(ledger, base, embed),
         "{{SUMMARY}}": render_chart(fs),
         "{{FOOTER}}": footer,
     }

@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.4.2
+version: 1.4.3
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给一篇已发表论文做发表后质疑：按 14 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
@@ -106,6 +106,7 @@ quick / defense 不自动装环境。
 | `scripts/fetch_deps.py` | 拉取五个依赖 skill（默认 dry-run） | 首次安装 / 依赖缺失 |
 | `scripts/setup_paths.py` | 生成/删除 `paths.local.yaml` | 依赖不在默认搜索路径时 |
 | `scripts/run_tool.py` | stdout 解析 / 稳定退出码 / G1.c 相邻过滤 / G1.d 饱和与适用域 / 调用级状态（LOAD_FAILED/NO_INPUT/UNPARSED）/ ASCII 暂存 / ORB 跨块补漏与断点续跑 | 调度外部脚本时 |
+| `scripts/backfill_candidate_images.py` | 从 `location.panel` 回填 `candidates[].images[]`，候选行才能点开看图（缺失时按坐标重裁） | 出报告前，候选清单要显示图时 |
 | `references/gates.md` | 四条门禁的可执行判定 | 跑 image.* 前 |
 | `references/evidence-grading.md` | L0–L3 / 疑似与确认 / defense 三段 | 写 finding 前 |
 | `references/gaps.md` | 三处硬缺口的人工清单与话术边界 | 遇到条带/拼接/流式时 |

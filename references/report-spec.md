@@ -175,6 +175,15 @@ M.001  slot 名                        [存疑，需人工判断]
 
 **`candidates` 的呈现规则**：列出但**不计入**统计图，标题写"候选清单（不构成疑点）"，每条注明来源（`pre.image_candidates` / `manual_checklist` / kp 守卫剔除）。
 
+**位置列可点看图（v1.4.3）**：`candidates[].images[]` 里每张图渲染成缩略图（约 96 px），点开是
+原生 `<dialog>`，跨图对 A/B 左右并排；弹窗里写文件名、`kp`、`dHash`/`matches`/`guard_status`（能拿到哪个写哪个）、
+原样 `note`，并提供「原尺寸 / 下载原图」。图片来源三类，按优先级：
+① `panels/` 或 `figures/` 里已有的资产（**必须是工具比对过的那份像素**）；
+② 资产缺失时按文件名坐标从 `figures/<parent>.png` 重裁，标「重裁（非比对原件）」；
+③ 都失败 → 「无可用图（资产缺失）」，报告照常出。
+`location.panel` 的 `"A × B"` 拼接串**保留原样**，`images[]` 由 `scripts/backfill_candidate_images.py` 回填；
+渲染器不 `split(" × ")`。
+
 ---
 
 ## 六、命名与目录
