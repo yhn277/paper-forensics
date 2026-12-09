@@ -41,6 +41,7 @@ image_dup_orb.py / channel_check.py）有三个作业层问题：
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -498,6 +499,16 @@ def _orb_call(files: list[Path], tool: Path, args) -> dict:
     return _merge_orb(forward, backward)
 
 
+def pairs_fingerprint(pairs: list[dict]) -> str:
+    """pairs 内容指纹：增删/改名会变，纯顺序变化不变。
+
+    `--resume` 只看 `n_requested` 是不够的：两次输入对数相同（比如都是 94）时，
+    旧 `pairs` 会被当成新结果复用（2026-12-09 实测：v1.2 的 matches=56 就是这么来的）。
+    """
+    keys = sorted(f"{Path(p['a']).name}\t{Path(p['b']).name}" for p in pairs)
+    return hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
+
+
 def cmd_orb_batch(args) -> int:
     """分块调外部 image_dup_orb.py，状态文件支持断点续跑。
 
@@ -516,6 +527,7 @@ def cmd_orb_batch(args) -> int:
         return 2
 
     wanted = {frozenset((Path(p["a"]).name, Path(p["b"]).name)) for p in pairs}
+    fp = pairs_fingerprint(pairs)
     root, tmp_root = stage_ascii_root(Path(args.panels))
     try:
         imgs = sorted({q for q in root.rglob("*") if q.is_file()
@@ -548,12 +560,15 @@ def cmd_orb_batch(args) -> int:
         if state_path and state_path.is_file() and args.resume:
             try:
                 st = json.loads(state_path.read_text(encoding="utf-8"))
-                done = st.get("done_chunks", {})
-                if st.get("n_requested") == len(wanted):
+                if st.get("pairs_fingerprint") == fp:
+                    done = st.get("done_chunks", {})
                     collected = st.get("pairs", [])
                     compared = {frozenset(x) for x in st.get("compared", [])}
-                brief(f"断点续跑：已完成 {len(done)}/{len(chunks)} 块，"
-                      f"缓存 {len(collected)} 对 / 已比较 {len(compared)} 对")
+                    brief(f"断点续跑：指纹 {fp} 匹配，已完成 {len(done)}/{len(chunks)} 块，"
+                          f"缓存 {len(collected)} 对 / 已比较 {len(compared)} 对")
+                else:
+                    brief(f"state 指纹不匹配（旧 {st.get('pairs_fingerprint') or '无'} / 新 {fp}）"
+                          "→ 丢弃缓存，从头跑")
             except Exception as e:
                 brief(f"state 读不了，从头跑：{e}")
 
@@ -562,7 +577,8 @@ def cmd_orb_batch(args) -> int:
                 return
             state_path.parent.mkdir(parents=True, exist_ok=True)
             state_path.write_text(json.dumps(
-                {"n_requested": len(wanted), "done_chunks": done, "pairs": collected,
+                {"pairs_fingerprint": fp,
+                 "n_requested": len(wanted), "done_chunks": done, "pairs": collected,
                  "compared": [sorted(x) for x in compared]},
                 ensure_ascii=False, indent=2), encoding="utf-8")
 

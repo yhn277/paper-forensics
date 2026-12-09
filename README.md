@@ -1,7 +1,10 @@
 # paper-forensics
 
-**论文打假取证总则** · v1.4.0
+**论文打假取证总则** · v1.4.1
 
+> v1.4.1（2026-12-09）：v1.4.0 的补测版——真实荧光图正样本 4 张 **0 张误判 OUT**；
+> `--resume` 增加 `pairs_fingerprint`，输入变了就丢弃缓存（v1.3 那个「56 matches 消失」的谜由此闭合）。
+>
 > v1.4.0（2026-12-09）：第四次实测挖出一个比「覆盖率」更底层的问题——
 > `image_dup_orb.py` 的 `matches` **不对称**：同一对图正向 56、反向 0，结果取决于文件名顺序。
 > 本版：`orb-batch` 默认**双向匹配**取 max；`coverage` 拆成 `input_covered / output_pairs /
@@ -194,6 +197,8 @@ paper-forensics/
 | `coverage.compared=94/94` 看着全比较 | 输入覆盖 ≠ 有判定输出 | 拆成 `input_covered / output_pairs / below_threshold` |
 | 坏 `_deps` 被当成「已存在」 | `fetch_deps` 只校验 1 个文件 | `must_files` 清单 + 非空校验；dry-run 显示「部分缺失」 |
 | 域判据只有方向、没有证据 | 缺正样本 | 合成正负样本：spread 36.0 vs 25.9 分不开，`dark_ratio` 0.859 vs 0.000 才分得开 |
+| 真实荧光图会不会被误杀 | 没有真实样本 | 4 张 CC 许可荧光图 **0 张误判 OUT**（dark 0.32–0.97，1 张 WEAK） |
+| `--resume` 可能复用旧结果 | state 只看对数 | 加 `pairs_fingerprint`；94→95 时丢弃缓存重跑 |
 
 **一句话**：`matches` 是查询方向的函数，不是相似度。
 

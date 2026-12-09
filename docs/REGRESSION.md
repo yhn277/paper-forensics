@@ -305,3 +305,28 @@ v1.3 才让「可见」这件事在**批量路径**上也成立。
 
 **一句话**：v1.1 查「有没有 slot」，v1.2 查「调用成没成」，v1.3 查「批量路径接没接」，
 v1.4 查「这个数本身是不是稳定的」。
+
+### 9.5 补测：真实荧光图与 state 指纹（v1.4.1）
+
+**真实荧光图正样本**（Wikimedia Commons，CC BY 2.0 / 4.0，4 张）：
+
+| 样本 | dark_ratio | spread | 判定 |
+|---|---|---|---|
+| DNA of oral cancer cells | 0.322 | 116.4 | FLUORESCENCE ✅ |
+| Mitotic LLC-PK1 cells | 0.932 | 28.9 | FLUORESCENCE ✅ |
+| Red fluorescence | 0.971 | 36.2 | FLUORESCENCE ✅ |
+| SK8-18-2 cells | 0.936 | 16.0 | WEAK（单通道，待人工） |
+
+**0 张被误判为 OUT-OF-DOMAIN**。真实荧光图的 dark_ratio 落在 0.32–0.97，平板是 0.00，
+阈值 0.20 正好在两者之间，有余量。局限要说清：样本是 960 px 缩略图，不是原始显微图；
+4 张里没有明场叠加或弱荧光背景的边界样本。
+
+**state 指纹**（v1.4.1，`pairs_fingerprint`）：
+
+| 场景 | 行为 |
+|---|---|
+| 同 pairs + `--resume` | 打印「指纹 `d2fffc8d…` 匹配，已完成 5/5 块」，0 秒复用，结果一致 |
+| pairs 增一对（94→95）+ `--resume` | 打印「指纹不匹配（旧 `d2fffc8d` / 新 `6256ce6c`）→ 丢弃缓存」，重跑 95 对 |
+
+v1.3 报告的「matches=56 在批量里消失」由此得到完整解释：不是漏比较，是 state 缓存了旧 pairs。
+`n_requested` 相同（都是 94）时旧逻辑会误判为同一批输入，现在用内容指纹兜住。
