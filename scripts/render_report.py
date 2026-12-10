@@ -610,6 +610,52 @@ def _panel_short(cap: str) -> str:
     return m.group(1).lstrip("_") if m else Path(cap or "").stem[:20]
 
 
+def _plain_note(note: str) -> str:
+    """把技术 note 换成一句人话。认不出模式就返回空串，由调用方回退原文。
+
+    读报告的多是作者/编辑，不是写脚本的人：`ORB matches=56 / kp=3` 对他们等于天书。
+    这里只做「同一句意思换个说法」，不新增判断、不改结论。
+    """
+    n = note or ""
+    # ① 同父图小图元（dHash 强候选被 G1.c 拦下）
+    m = re.search(r"dHash=(\d+).*?同父图\s*([A-Za-z0-9_]+).*?[（(]([^）)]*)[）)]", n)
+    if m and "同父图" in n:
+        size = re.split(r"[，,/]", m.group(3))[0].strip()
+        size = re.sub(r"(\d+)x(\d+)", r"\1×\2", size)
+        return (f"同一幅图（{m.group(2)}）里切出来的两小块，每块只有 {size} 像素，"
+                f"小得只可能是坐标轴、图例或刻度线。两块几乎一样（像素差 {m.group(1)}，"
+                "越小越像），但同一幅图内部的重复图元不算跨图复用。")
+    # ② 低 kp 一侧凑高 matches（按查询方向计）
+    if "查询方向" in n or "query" in n:
+        mm = re.search(r"matches=(\d+)", n)
+        kp = re.findall(r"kp=(\d+)", n)
+        return (f"这块图本身几乎认不出特征（只有 {kp[0] if kp else '极少'} 个），"
+                f"却在比对里出现多次高匹配（最高 {mm.group(1) if mm else '?'}）。"
+                "匹配数是拿另一侧去查询算的，不代表两边真有这么多共同点，不能当证据。")
+    # ③ 镜像翻转后命中，但一侧 kp 太低
+    if "ORB" in n and "kp=" in n:
+        mm = re.search(r"matches=(\d+)", n)
+        kp = [int(x) for x in re.findall(r"kp=(\d+)", n)]
+        if mm and kp:
+            return (f"两块图镜像翻转后能对上 {mm.group(1)} 个特征点，但其中一块只认得出 "
+                    f"{min(kp)} 个特征（少于 50 个就没有可靠性），这次比对不作数，只登记为线索。")
+    # ④ 通道错标检查越域
+    if "OUT-OF-DOMAIN" in n or "channel_check" in n:
+        return ("这张是平板照片或示意图，不是荧光显微图（背景偏亮），"
+                "颜色通道的检查对它不适用；标签只作线索保留，不写入结论。")
+    return ""
+
+
+def _note_html(note: str) -> str:
+    """说明列：人话在上，技术原文折叠在下；认不出模式就只显示原文。"""
+    plain = _plain_note(note)
+    if not plain:
+        return f'<div class="note-raw">{esc(note)}</div>'
+    return (f'<div class="note-plain">{esc(plain)}</div>'
+            f'<details class="note-tech"><summary>技术细节</summary>'
+            f'<div>{esc(note)}</div></details>')
+
+
 def _cand_meta(c: dict) -> list[list[str]]:
     """弹窗元数据条：能拿到哪个写哪个，拿不到写「未取」。"""
     note = c.get("note") or ""
@@ -670,13 +716,14 @@ def render_candidates(ledger: dict, base: Path, embed: bool) -> str:
             "images": payload,
             "meta": _cand_meta(c),
             "note": c.get("note") or "",
+            "note_plain": _plain_note(c.get("note") or ""),
             "side": fig,
         }
         rows.append(
             f'<tr data-cid="{esc(cid)}"><td>{esc(cid)}</td><td>{esc(c.get("slot"))}</td>'
             f'<td class="loc"><div class="thumbs">{th}</div>'
             f'<div class="locfig">{esc(fig)}</div></td>'
-            f'<td>{esc(c.get("note"))}</td>'
+            f'<td>{_note_html(c.get("note") or "")}</td>'
             f'<td><span class="tag">{esc(c.get("source"))}</span></td></tr>')
 
     js = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
@@ -746,7 +793,19 @@ def _cand_dialog() -> str:
       var dd = document.createElement('dd'); dd.textContent = kv[1] || '未取';
       meta.appendChild(dt); meta.appendChild(dd);
     });
-    note.textContent = d.note || '';
+    note.innerHTML = '';
+    if (d.note_plain) {
+      var np = document.createElement('p');
+      np.className = 'np'; np.textContent = d.note_plain;
+      note.appendChild(np);
+      var det = document.createElement('details'); det.className = 'nt';
+      var sm = document.createElement('summary'); sm.textContent = '技术细节';
+      var rw = document.createElement('div'); rw.className = 'nr'; rw.textContent = d.note || '';
+      det.appendChild(sm); det.appendChild(rw);
+      note.appendChild(det);
+    } else {
+      note.textContent = d.note || '';
+    }
     var first = document.querySelector('[data-cand="' + id + '"] img');
     if (first) { dl.href = first.src; dl.download = (d.images[0] && d.images[0].caption) || 'image.png'; }
     else { dl.removeAttribute('href'); }

@@ -213,6 +213,17 @@ table.cand td.loc { min-width: 230px; }
 .no-img { font-size: 12px; color: var(--muted); }
 .no-img-why { display: block; font-size: 11px; color: var(--warn); margin-top: 2px; }
 
+/* 说明列：人话在上，技术原文折叠在下（读者不必先懂 ORB/dHash） */
+.note-plain { line-height: 1.7; }
+.note-raw { line-height: 1.7; }
+.note-tech { margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+.note-tech summary { cursor: pointer; color: var(--accent); }
+.note-tech > div { margin-top: 3px; font-family: ui-monospace, monospace; line-height: 1.6; }
+.dlg-note .np { margin: 0 0 4px; line-height: 1.7; }
+.dlg-note .nt { font-size: 11.5px; color: var(--muted); }
+.dlg-note .nt summary { cursor: pointer; color: var(--accent); }
+.dlg-note .nr { margin-top: 3px; font-family: ui-monospace, monospace; line-height: 1.6; }
+
 dialog#cand-dlg {
   border: none; padding: 0; border-radius: 8px; width: auto;
   max-width: min(1100px, 94vw); max-height: 92vh;
