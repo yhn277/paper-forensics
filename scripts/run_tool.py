@@ -300,23 +300,41 @@ def cmd_guard_kp(args) -> int:
         return 2
     saturated = {k: v for k, v in parsed["kp"].items() if v >= args.max_features}
     low = {k: v for k, v in parsed["kp"].items() if v < 50}
+    n_fail = parsed["n_load_failed"]
+    # status / verdict 必须与退出码同向：旧版「有 kp<50 却写 verdict=OK」但 exit 3，
+    # 只读 verdict 的消费方会把它当放行（2026-12-10 实测点出）。
+    if n_fail:
+        status = "PARTIAL"
+    elif saturated or low:
+        status = "DEGRADED"
+    else:
+        status = "OK"
+    if saturated:
+        verdict = "NO-DISCRIMINATIVE-POWER"
+        note = ("逐图 kp 达到 nfeatures 上限，ORB 特征被截断，matches 不再反映内容重合度；"
+                "该次 ORB 结果不得进 findings[]（实测 7 主图 21 对 9 对假阳性）")
+    elif low:
+        verdict = "KP-LOW"
+        note = (f"{len(low)} 张图 kp<50：这些图上的 matches 是少数特征点反复凑出来的，"
+                "不得单独当复用证据；引用 matches 必须同时写两侧 kp")
+    else:
+        verdict = "OK"
+        note = "未发现 kp 饱和，也没有 kp<50 的图"
     result = {
         "guard": "G1.d/KP-SATURATED",
         "max_features": args.max_features,
         "kp": parsed["kp"], "n_images": len(parsed["kp"]),
         "saturated": saturated, "kp_below_50": low,
         "load_failed": parsed["load_failed"],
-        "n_load_failed": parsed["n_load_failed"],
-        "status": "PARTIAL" if parsed["n_load_failed"] else "OK",
-        "verdict": "NO-DISCRIMINATIVE-POWER" if saturated else "OK",
-        "note": ("逐图 kp 达到 nfeatures 上限，ORB 特征被截断，matches 不再反映内容重合度；"
-                 "该次 ORB 结果不得进 findings[]（实测 7 主图 21 对 9 对假阳性）"
-                 if saturated else "未发现 kp 饱和"),
+        "n_load_failed": n_fail,
+        "status": status,
+        "verdict": verdict,
+        "note": note,
     }
     out_json(result, args.out)
     brief(f"G1.d：{len(parsed['kp'])} 张图，饱和 {len(saturated)}，kp<50 {len(low)}，"
-          f"加载失败 {parsed['n_load_failed']}")
-    if parsed["n_load_failed"]:
+          f"加载失败 {n_fail}；status={status} verdict={verdict}")
+    if n_fail:
         brief("✗ 有图未加载，kp 覆盖不完整；先修路径再判定")
         return 2
     return 3 if (saturated or low) else 0
@@ -555,16 +573,22 @@ def cmd_orb_batch(args) -> int:
         compared: set[frozenset] = set()
         load_failed = 0
 
-        def mark_compared(files: list[Path]) -> None:
+        def mark_compared(files: list[Path]) -> int:
             """ORB 只打印 >= weak 的配对；低于阈值的对不出现在 stdout，但确实比较过。
 
             所以「比较过」必须由调用入参记录，不能从输出反推——否则 89 对真阴性会被
             误报成「未比较」（2026-12-09 实测踩到）。
+            返回本次新增的 wanted 对数：日志要能按「块内覆盖 + 补漏 = requested」对账
+            （2026-12-10 实测：旧版只打输出对数，8+56≠77，运维无法自查）。
             """
             names = [f.name for f in files]
+            before = len(compared)
             for i in range(len(names)):
                 for j in range(i + 1, len(names)):
-                    compared.add(frozenset((names[i], names[j])))
+                    k = frozenset((names[i], names[j]))
+                    if k in wanted:
+                        compared.add(k)
+            return len(compared) - before
 
         if state_path and state_path.is_file() and args.resume:
             try:
@@ -603,12 +627,12 @@ def cmd_orb_batch(args) -> int:
             except RuntimeError as e:
                 brief(f"块 {idx + 1}/{len(chunks)} {e}；已完成块已写入 state，加 --resume 续跑")
                 return 2
-            mark_compared(chunk)
+            added = mark_compared(chunk)
             collected.extend(parsed["pairs"])
             load_failed += parsed["n_load_failed"]
             done[key] = f"{len(chunk)} imgs / {parsed['n_pairs']} pairs"
-            brief(f"块 {idx + 1}/{len(chunks)}：{len(chunk)} 图，{parsed['n_pairs']} 对"
-                  + (f"，加载失败 {parsed['n_load_failed']}" if parsed["n_load_failed"] else ""))
+            brief(f"块 {idx + 1}/{len(chunks)}：{len(chunk)} 图，覆盖 {added} 对"
+                  f"（有输出 {parsed['n_pairs']}），加载失败 {parsed['n_load_failed']}")
             save_state()
 
         def pair_key(p: dict) -> frozenset:
@@ -629,9 +653,12 @@ def cmd_orb_batch(args) -> int:
                 except RuntimeError as e:
                     brief(f"补漏组 {i // args.chunk_size + 1} {e}")
                     continue
-                mark_compared(files)
+                added = mark_compared(files)
                 collected.extend(parsed["pairs"])
                 load_failed += parsed["n_load_failed"]
+                brief(f"补漏组：{len(files)} 图，覆盖 {added} 对（有输出 {parsed['n_pairs']}）")
+            # 补漏结果也要落盘：只存块内的话，resume 会把这几十对重跑一遍（实测 14.9 s）
+            save_state()
 
         def dedupe(pairs: list[dict]) -> list[dict]:
             """分块与补漏会重复返回同一对：按 pair_key 去重，保留 matches 最大的一条。"""

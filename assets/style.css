@@ -198,11 +198,12 @@ table.cand td.loc { min-width: 230px; }
 .thumbs { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
 .thumb-cell { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .thumb {
-  padding: 0; border: 1px solid var(--line); background: #fff; border-radius: 3px;
-  cursor: zoom-in; line-height: 0; overflow: hidden;
+  width: 96px; height: 96px; padding: 0; border: 1px solid var(--line);
+  background: #f3f0e9; border-radius: 3px; cursor: zoom-in; overflow: hidden;
 }
 .thumb:hover, .thumb:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(122, 92, 34, .18); outline: none; }
-.thumb img { width: 96px; height: auto; display: block; }
+/* 统一正方形：缩略图只负责“一眼看过去整齐”，完整图在弹窗里看 */
+.thumb img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
 .chip {
   display: inline-block; font: 10.5px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
   color: var(--muted); background: #f6f2ea; border: 1px solid var(--line);
@@ -264,6 +265,6 @@ body.dlg-open { overflow: hidden; }
 
 @media print {
   dialog#cand-dlg { display: none !important; }
-  .thumb img { width: 84px; }
+  .thumb { width: 84px; height: 84px; }
   .thumbs { break-inside: avoid; }
 }

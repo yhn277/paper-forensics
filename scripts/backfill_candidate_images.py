@@ -96,11 +96,28 @@ def rel(p: Path, run_dir: Path) -> str:
         return p.as_posix()
 
 
+def images_ok(imgs, run_dir: Path) -> bool:
+    """已有 images 且每个 path 都能在 run_dir 里找到，才算可用。
+
+    不覆盖的原因：`location.panel` 可能只写了单图，而执行者已经手工补了 A/B 两条；
+    无条件重建会把成对信息吃掉，候选行退化成单图、并排对比就没了（2026-12-10 实测）。
+    """
+    if not imgs:
+        return False
+    for im in imgs:
+        p = (im or {}).get("path") or ""
+        if not p or not (run_dir / p).is_file():
+            return False
+    return True
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="回填 candidates[].images[]（不改判定）")
     ap.add_argument("--ledger", required=True)
     ap.add_argument("--run-dir", help="资产根目录，默认 ledger 所在目录")
     ap.add_argument("--write", action="store_true", help="写回 ledger（默认 dry-run）")
+    ap.add_argument("--force", action="store_true",
+                    help="已有可用 images 也重建（默认保留，避免吃掉手工补的 A/B）")
     args = ap.parse_args()
 
     try:
@@ -116,8 +133,11 @@ def main() -> int:
     ledger = json.loads(lp.read_text(encoding="utf-8"))
     cs = ledger.get("candidates") or []
 
-    got = recrop_n = missing = 0
+    got = recrop_n = missing = kept = 0
     for c in cs:
+        if images_ok(c.get("images"), run_dir) and not args.force:
+            kept += 1
+            continue
         loc = c.get("location") if isinstance(c.get("location"), dict) else {}
         names = names_from(loc.get("panel") or "") or names_from(c.get("note") or "")
         imgs: list[dict] = []
@@ -145,8 +165,10 @@ def main() -> int:
             c.pop("images", None)
             c["images_note"] = ("资产缺失：" + ", ".join(names)) if names else "location.panel 无可用文件名"
 
-    print(f"候选 {len(cs)} 条：有图 {got} / 无图 {len(cs) - got}")
+    print(f"候选 {len(cs)} 条：新建 {got} / 保留已有 {kept} / 无图 {len(cs) - got - kept}")
     print(f"  直接命中 {got - recrop_n} 条 · 重裁补齐 {recrop_n} 条 · 文件缺失 {missing} 个")
+    if kept and not args.force:
+        print("  已有可用 images 的条目未动（要重建加 --force）")
 
     if args.write:
         lp.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")

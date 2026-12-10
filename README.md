@@ -1,7 +1,11 @@
 # paper-forensics
 
-**论文打假取证总则** · v1.4.3
+**论文打假取证总则** · v1.4.4
 
+> v1.4.4（2026-12-10）：缩略图统一正方形（96×96，`object-fit: cover`），一行候选看过去整齐；
+> 顺手修了四处对账：回填不再覆盖手工补的 A/B、`guard-kp` 的 status/verdict 与退出码同向、
+> `coverage` 日志能按「块内 + 补漏 = requested」对账、补漏结果落盘让 resume 从 14.9 s 降到 1.1 s。
+>
 > v1.4.3（2026-12-10）：候选清单可点看图——位置列缩略图 + A/B chip，点开原生 `<dialog>`，
 > 跨图对左右并排；`candidates[].images[]` 由 `backfill_candidate_images.py` 从 `location.panel` 回填。
 > 判定逻辑一行没动，只动展示层。
@@ -196,6 +200,16 @@ paper-forensics/
 **不能做**：WB 条带级（仅 L1）、背景拼接/接缝（0 覆盖）、流式图异常（0 覆盖）、非等比拉伸、图表数值提取、跨论文检索。
 
 **会给出假安全感**（更要紧）：kp=0 的 ORB 静默通过、dHash>60 当独立、空白图 dHash=0 当强复用、panel_split 只切 1 块、没跑却写"无异常"。
+
+### v1.4.4 新增：缩略图正方形 + 四处对账修正
+
+| 项 | 改法 |
+|---|---|
+| 缩略图 | 固定 96×96、`object-fit: cover`，一行候选看过去整齐；完整图在弹窗里看 |
+| 回填 | 已有可用 `images` 就跳过（`--force` 才重建），不再吃掉手工补的 A/B 成对信息 |
+| `guard-kp` | `status/verdict` 与退出码同向：有 `kp<50` → `DEGRADED / KP-LOW`，不再「写 OK 却 exit 3」 |
+| `coverage` | 日志打「块内覆盖 N 对」，块内 + 补漏 = requested，能对账（旧版 8+56≠77） |
+| `--resume` | 补漏结果也落盘：**14,934 ms → 1,121 ms** |
 
 ### v1.4.3 新增：候选清单可点看图
 
