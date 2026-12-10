@@ -296,8 +296,9 @@ routes:
     slot: num.duplicate
     detection: 数字重复（整行重复 / 定差列 / 完全相关）
     primary: IA.decimal_match        # 1.1–1.3 配方内联在 02-numerical-evidence.md，无独立脚本
-    fallback: [RIA.numeric_forensics]
+    fallback: [RIA.numeric_forensics, SD.scan]  # SD.scan = scripts/source_data_scan.py（L1 降级）
     requires_assets: [IA.decimal_match, IA.ref.numerical_evidence, RIA.numeric_forensics]
+    pre_fetch: "scripts/fetch_source_data.py --doi <doi> --run-dir <run>"  # 先抓期刊页上的 Source Data
     requires_env: [openpyxl, numpy]
     modes: [full, defense]
     outputs_to: findings
@@ -317,6 +318,7 @@ routes:
     primary: IA.decimal_match
     fallback: [RIA.numeric_forensics]
     requires_assets: [IA.decimal_match]
+    pre_fetch: "scripts/fetch_source_data.py --doi <doi> --run-dir <run>"  # 先抓期刊页上的 Source Data
     requires_env: [openpyxl]
     modes: [quick, full, defense]
     outputs_to: findings
@@ -384,6 +386,7 @@ routes:
     primary: IA.magnitude_consistency
     fallback: [IA.xlsx_aggregate_consistency]
     requires_assets: [IA.magnitude_consistency, IA.xlsx_aggregate_consistency]
+    pre_fetch: "scripts/fetch_source_data.py --doi <doi> --run-dir <run>"  # 先抓期刊页上的 Source Data
     requires_env: [openpyxl]
     modes: [full, defense]
     outputs_to: findings

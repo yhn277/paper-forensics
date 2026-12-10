@@ -1,7 +1,12 @@
 # paper-forensics
 
-**论文打假取证总则** · v1.5.0
+**论文打假取证总则** · v1.6.0
 
+> v1.6.0（2026-12-11）：**Source Data 自动获取**——上一版因「PDF 没附 XLSX」把 4 个数字 slot
+> 判成 UNAVAILABLE，而作者后来承认的 7 处表格问题一处没查到；实际上 Nature/Springer 的源数据
+> 就挂在期刊页上。新增 `fetch_source_data.py` + `source_data_scan.py`，实测 10/10 下载、
+> 直接复现 `Fig.1c ↔ Fig.1f` 的 24/24 逐位相等。
+>
 > v1.5.0（2026-12-10）：第一次按「读者视角」重排报告——
 > **新增论文逻辑链**（每次必跑，即使无疑点）；覆盖度状态与依据改成人话；候选清单只留真线索，
 > 文字标签/坐标轴/同图切片不再出现；R + statcheck 纳入环境并已装好。
@@ -211,6 +216,18 @@ paper-forensics/
 **不能做**：WB 条带级（仅 L1）、背景拼接/接缝（0 覆盖）、流式图异常（0 覆盖）、非等比拉伸、图表数值提取、跨论文检索。
 
 **会给出假安全感**（更要紧）：kp=0 的 ORB 静默通过、dHash>60 当独立、空白图 dHash=0 当强复用、panel_split 只切 1 块、没跑却写"无异常"。
+
+### v1.6.0 新增：Source Data 自动获取 + 源数据重复检测
+
+| 项 | 改法 | 实测 |
+|---|---|---|
+| `fetch_source_data.py`（新） | DOI → 期刊页 → 抓所有 xlsx/zip 到 `source_data/` | 10/10 下载，26 秒 |
+| `source_data_scan.py`（新） | 同列重复 / 跨表逐位相等 / 固定差值 / 固定比例 | 31 条 L1，含 `Fig.1c ↔ Fig.1f` **24/24** |
+| 路由 | `R-NUM-01/02/05` 加 `pre_fetch`；`num.duplicate` 的 fallback 指向 `SD.scan` | — |
+
+**为什么重要**：一篇 Nature 论文，作者承认 7 处表格数据不实；我们上一版数字轨 4 个 slot 全
+UNAVAILABLE、0 处命中。抓了 Source Data 之后，核心那处（Fig.1c vs Fig.1f 病斑面积 24 个值全等）
+直接复现。
 
 ### v1.5.0 新增：逻辑链 + 报告去术语
 
