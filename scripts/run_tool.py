@@ -55,6 +55,7 @@ DEFAULT_GUTTER = 6
 DEFAULT_GAP_TOL = 2
 DEFAULT_ASPECT_MAX = 8
 DEFAULT_SMALL_MAX = 200      # 同一主图内长边 <= 200 px 的小图元（刻度/图例/小图标）
+DEFAULT_SLICE_TOL = 16       # 切片伪影容差：同图小图元/相邻切片且 dHash < 16 → 不进候选
 DEFAULT_MAX_FEATURES = 500
 
 IMG_EXT = r"(?:png|jpg|jpeg|tif|tiff|bmp)"
@@ -247,21 +248,34 @@ def cmd_filter_adjacent(args) -> int:
             continue
         why = adjacent_reason(a, b, tol, args.aspect_max, args.small_max)
         if why:
-            dropped.append({**p, "guard_status": "SAME-SOURCE-ADJACENT",
-                            "reason": why, "a_meta": a, "b_meta": b})
+            item = {**p, "guard_status": "SAME-SOURCE-ADJACENT",
+                    "reason": why, "a_meta": a, "b_meta": b}
+            # 切片伪影：同图内的小图元/相邻切片，dHash 又低于容差——这是切图与压缩带来的
+            # 像素误差，不是「跨图复用」。默认不进候选清单，只在 guards.md 留档。
+            if (("小图元" in why or "相邻切片" in why)
+                    and isinstance(p.get("dhash"), int)
+                    and p["dhash"] < args.slice_tolerance):
+                item["noise"] = True
+                item["noise_kind"] = "SLICE-ARTIFACT"
+            dropped.append(item)
         else:
             keep.append(p)
+    n_noise = sum(1 for d in dropped if d.get("noise"))
     result = {
         "guard": "G1.c",
         "params": {"min_gutter_px": args.gutter, "gap_tolerance": args.gap_tol,
                    "gap_threshold_px": tol,
                    "gap_formula": "2 * min_gutter_px + gap_tolerance",
                    "aspect_max": args.aspect_max, "small_max_px": args.small_max,
+                   "slice_tolerance": args.slice_tolerance,
                    "max_unparsed_ratio": args.max_unparsed_ratio},
         "n_in": len(pairs), "n_keep": len(keep), "n_dropped": len(dropped),
+        "n_noise": n_noise,
         "n_unparsed": unknown,
         "keep": keep, "dropped": dropped,
-        "note": "dropped[] 必须写 candidates[]（source=kp_guard），不进 G2 的 ORB 队列",
+        "note": ("noise=true 的是切片伪影（同图小图元/相邻切片且 dHash < slice_tolerance），"
+                 "**不进 candidates[]**，只在 guards.md 留档；其余 dropped 仍写 candidates[]"
+                 "（source=kp_guard）"),
     }
     ratio = unknown / max(1, len(pairs))
     result["unparsed_ratio"] = round(ratio, 3)
@@ -277,7 +291,7 @@ def cmd_filter_adjacent(args) -> int:
     result["status"] = "OK"
     out_json(result, args.out)
     brief(f"G1.c：{len(pairs)} 对 → 保留 {len(keep)} / 拦下 {len(dropped)}"
-          f"（坐标解析失败 {unknown} 对，按保留处理）")
+          f"（其中切片伪影 {n_noise}，不进候选；坐标解析失败 {unknown} 对，按保留处理）")
     return 0 if not dropped else 3
 
 
@@ -732,6 +746,9 @@ def main() -> int:
     p.add_argument("--aspect-max", type=int, default=DEFAULT_ASPECT_MAX)
     p.add_argument("--small-max", type=int, default=DEFAULT_SMALL_MAX,
                    help="同父图内长边 <= 此值判小图元重复（默认 200 px）")
+    p.add_argument("--slice-tolerance", type=int, default=DEFAULT_SLICE_TOL,
+                   help="切片伪影容差：同图小图元/相邻切片且 dHash 低于此值 → 标 noise，"
+                        "不进候选清单（默认 16，与 dHash 强候选阈值一致）")
     p.add_argument("--max-unparsed-ratio", type=float, default=0.5,
                    help="坐标解析失败占比超过此值 → G1.c 视为未生效，退出码 2")
     p.set_defaults(func=cmd_filter_adjacent)

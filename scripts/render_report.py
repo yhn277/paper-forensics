@@ -639,7 +639,11 @@ def _plain_note(note: str) -> str:
         if mm and kp:
             return (f"两块图镜像翻转后能对上 {mm.group(1)} 个特征点，但其中一块只认得出 "
                     f"{min(kp)} 个特征（少于 50 个就没有可靠性），这次比对不作数，只登记为线索。")
-    # ④ 通道错标检查越域
+    # ④ 整图级特征顶满（KP-SATURATED）
+    if "KP-SATURATED" in n or "NO-DISCRIMINATIVE-POWER" in n:
+        return ("整图比对时每张图的特征点都顶到了上限，参数失效，高分匹配全部作废——"
+                "这不能说明「查过没有」，只能说明「这个参数下查不了」。")
+    # ⑤ 通道错标检查越域
     if "OUT-OF-DOMAIN" in n or "channel_check" in n:
         return ("这张是平板照片或示意图，不是荧光显微图（背景偏亮），"
                 "颜色通道的检查对它不适用；标签只作线索保留，不写入结论。")
@@ -673,7 +677,22 @@ def _cand_meta(c: dict) -> list[list[str]]:
     return out
 
 
-def render_candidates(ledger: dict, base: Path, embed: bool) -> str:
+def _is_slice_noise(c: dict, tol: int = 16) -> bool:
+    """切片伪影：同一幅图内的小块/相邻切片，dHash 低于容差。
+
+    这类是切图与压缩带来的像素误差，不是跨图复用；默认折叠，不进主表。
+    `filter-adjacent --slice-tolerance` 会直接给 `noise: true`，老 ledger 则从 note 推断。
+    """
+    if c.get("noise") is True or c.get("noise_kind") == "SLICE-ARTIFACT":
+        return True
+    note = c.get("note") or ""
+    m = re.search(r"dHash=(\d+)", note)
+    if not m or int(m.group(1)) >= tol:
+        return False
+    return "同父图" in note and ("小图元" in note or "相邻切片" in note)
+
+
+def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> str:
     """候选清单：位置列带缩略图 + 可点 chip，弹窗里并排看 A/B。
 
     图片只从 `images[]` 来（回填脚本负责把 location.panel 解析成它）——
@@ -682,9 +701,11 @@ def render_candidates(ledger: dict, base: Path, embed: bool) -> str:
     cs = ledger.get("candidates", []) or []
     if not cs:
         return ""
+    noise = [c for c in cs if _is_slice_noise(c, slice_tol)]
+    main = [c for c in cs if not _is_slice_noise(c, slice_tol)]
     rows: list[str] = []
     data: dict[str, dict] = {}
-    for c in cs:
+    for c in main:
         cid = str(c.get("id") or "")
         loc = c.get("location") if isinstance(c.get("location"), dict) else {}
         thumbs: list[str] = []
@@ -727,12 +748,25 @@ def render_candidates(ledger: dict, base: Path, embed: bool) -> str:
             f'<td><span class="tag">{esc(c.get("source"))}</span></td></tr>')
 
     js = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    noise_html = ""
+    if noise:
+        items = "".join(
+            f'<li><b>{esc(c.get("id"))}</b> '
+            f'{esc(_plain_note(c.get("note") or "") or (c.get("note") or ""))} '
+            f'<span class="tag">{esc(c.get("source"))}</span></li>'
+            for c in noise)
+        noise_html = (f'<details class="cand-noise"><summary>另有 {len(noise)} 条切片伪影'
+                      f'（同一幅图内的小块或相邻切片，像素差 &lt; {slice_tol}，'
+                      f'是切图/压缩误差，不算跨图复用）</summary><ul>{items}</ul></details>')
+    body = (f'<table class="cand"><thead><tr><th>编号</th><th>slot</th><th>位置（可点开看图）</th>'
+            f'<th>说明</th><th>来源</th></tr></thead><tbody>{"".join(rows)}</tbody></table>'
+            if rows else '<div class="empty">主表无条目（候选都是切片伪影，见下方折叠）。</div>')
     return (f'<section class="chapter" id="sec-candidates"><h2>候选清单（不构成疑点）</h2>'
             f'<div class="chapter-note">这些是未达 L2 的线索：只有定位、没有分值，'
             f'或来自前置筛查 / 人工清单。按规则不得写成“疑点”。'
-            f'<strong>点缩略图可直接看工具比对过的那张图</strong>（跨图对并排 A/B）。</div>'
-            f'<table class="cand"><thead><tr><th>编号</th><th>slot</th><th>位置（可点开看图）</th>'
-            f'<th>说明</th><th>来源</th></tr></thead><tbody>{"".join(rows)}</tbody></table>'
+            f'<strong>点缩略图可直接看工具比对过的那张图</strong>（跨图对并排 A/B）。'
+            f'{(f"已把 {len(noise)} 条切片伪影折叠到下方。" if noise else "")}</div>'
+            f'{body}{noise_html}'
             # cand-data 必须先于弹窗脚本：脚本里要读它，顺序反了就永远拿到空对象
             f'<script type="application/json" id="cand-data">{js}</script>'
             f'{_cand_dialog()}'
@@ -1050,7 +1084,7 @@ window.addEventListener('afterprint', function () {
 """
 
 
-def build_html(ledger: dict, base: Path, embed: bool) -> str:
+def build_html(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> str:
     tpl = TEMPLATE.read_text(encoding="utf-8")
     css = CSS_PATH.read_text(encoding="utf-8")
     fs = ledger.get("findings") or []
@@ -1076,7 +1110,7 @@ def build_html(ledger: dict, base: Path, embed: bool) -> str:
         "{{TOC}}": render_toc(ledger),
         "{{SECTIONS}}": render_sections(ledger, base, embed),
         "{{MANUAL}}": render_manual(ledger, base, embed),
-        "{{CANDIDATES}}": render_candidates(ledger, base, embed),
+        "{{CANDIDATES}}": render_candidates(ledger, base, embed, slice_tol),
         "{{SUMMARY}}": render_chart(fs),
         "{{FOOTER}}": footer,
     }
@@ -1090,6 +1124,9 @@ def main() -> int:
     ap.add_argument("--ledger", required=True)
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--no-embed", action="store_true", help="图片用相对路径（默认 base64 内嵌）")
+    ap.add_argument("--slice-tolerance", type=int, default=16,
+                    help="候选清单里 dHash 低于此值的同图切片伪影默认折叠（默认 16；"
+                         "调小更严、调大折叠更多）")
     ap.add_argument("--lint-only", action="store_true")
     ap.add_argument("--issue-card", action="store_true")
     args = ap.parse_args()
@@ -1126,7 +1163,7 @@ def main() -> int:
     out_dir = Path(args.out_dir).resolve() if args.out_dir else base
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    html_text = build_html(ledger, base, not args.no_embed)
+    html_text = build_html(ledger, base, not args.no_embed, args.slice_tolerance)
 
     # 第 9 条要在渲染后再验一次（此时才看得到真实输出）
     res2 = lint(ledger, html_text=html_text)
