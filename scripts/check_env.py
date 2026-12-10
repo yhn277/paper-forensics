@@ -411,7 +411,7 @@ def check_l4() -> None:
 
 # ------------------------------------------------------------ L5 外部工具 R
 def check_l5() -> None:
-    rscript = shutil.which("Rscript")
+    rscript = _find_rscript()
     if not rscript:
         rec("L5", "R + statcheck", "可选（不强制）", "Rscript 未安装", OPTIONAL_MISSING, False,
             "python scripts/install_deps.py --with-r  # 查看 R + statcheck 安装计划（skill 不自动装系统运行时）",
@@ -509,6 +509,25 @@ def print_table() -> None:
         print("判定：FAIL —— 存在阻塞项，不许进入取证流程。")
     else:
         print("判定：PASS —— 可进入取证流程；降级项须写进报告顶部横幅。")
+
+
+def _find_rscript() -> str | None:
+    """Rscript 可能不在 PATH（winget 装完当前会话未刷新）→ 再到默认安装目录找一遍。"""
+    p = shutil.which("Rscript")
+    if p:
+        return p
+    if os.name != "nt":
+        return None
+    for base in (os.environ.get("ProgramFiles") or r"C://Program Files",
+                 os.environ.get("ProgramFiles(x86)") or r"C://Program Files (x86)"):
+        root = Path(base) / "R"
+        if not root.is_dir():
+            continue
+        for rdir in sorted(root.iterdir(), reverse=True):
+            for cand in (rdir / "bin" / "Rscript.exe", rdir / "bin" / "x64" / "Rscript.exe"):
+                if cand.is_file():
+                    return str(cand)
+    return None
 
 
 def main() -> int:

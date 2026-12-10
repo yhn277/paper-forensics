@@ -567,8 +567,8 @@ def render_sections(ledger: dict, base: Path, embed: bool) -> str:
 
 
 def render_manual(ledger: dict, base: Path, embed: bool) -> str:
-    """人工复查区：工具没有能力的项目，不写结论，把原图/原数据摆出来让读者自己看。"""
-    items = ledger.get("manual_review") or []
+    """人工复查区：只放「工具真没能力」的项目。文字标签/图号伪引用/样本量抽录不进（低价值）。"""
+    items = [m for m in (ledger.get("manual_review") or []) if not _is_low_value_manual(m)]
     if not items:
         return ""
     cards = []
@@ -651,7 +651,17 @@ def _plain_note(note: str) -> str:
 
 
 def _note_html(note: str) -> str:
-    """说明列：人话在上，技术原文折叠在下；认不出模式就只显示原文。"""
+    """说明列：人话在上，技术原文折叠在下；认不出模式就只显示原文。
+
+    新版 note 由执行者直接写成「人话 ▶ 技术细节：...」，这里按分隔符拆；
+    旧版纯技术串则由 `_plain_note` 改写。
+    """
+    if "▶ 技术细节" in note:
+        plain, _, tech = note.partition("▶ 技术细节")
+        tech = tech.strip("：: ")
+        return (f'<div class="note-plain">{esc(plain.strip())}</div>'
+                f'<details class="note-tech"><summary>技术细节</summary>'
+                f'<div>{esc(tech)}</div></details>')
     plain = _plain_note(note)
     if not plain:
         return f'<div class="note-raw">{esc(note)}</div>'
@@ -692,6 +702,26 @@ def _is_slice_noise(c: dict, tol: int = 16) -> bool:
     return "同父图" in note and ("小图元" in note or "相邻切片" in note)
 
 
+def _is_low_value_candidate(c: dict, min_matches: int = 30) -> bool:
+    """低价值候选：文字/图例/坐标轴字形、同图切片、几乎无特征、匹配数没到判定线。
+
+    这些不是「图像内容复用」，列出来只会把真线索埋掉（2026-12-10 实测 388 条里 388 条全是此类）。
+    """
+    note = c.get("note") or ""
+    if any(w in note for w in ("文字标签", "坐标轴", "图例", "同父图", "同图", "几乎认不出特征")):
+        return True
+    m = re.search(r"matches=(\d+)", note)
+    return bool(m and int(m.group(1)) < min_matches)
+
+
+def _is_low_value_manual(m: dict) -> bool:
+    """人工复查只留「工具真没能力」的项目；文字标签、图号伪引用、样本量抽录不进。"""
+    reason = m.get("reason") or ""
+    if any(w in reason for w in ("文字标签", "坐标轴", "同图重切", "字符重叠")):
+        return True
+    return (m.get("slot") or "") in {"figure.citation", "num.samplesize"}
+
+
 def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> str:
     """候选清单：位置列带缩略图 + 可点 chip，弹窗里并排看 A/B。
 
@@ -701,11 +731,15 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
     cs = ledger.get("candidates", []) or []
     if not cs:
         return ""
-    noise = [c for c in cs if _is_slice_noise(c, slice_tol)]
-    main = [c for c in cs if not _is_slice_noise(c, slice_tol)]
+    shown = [c for c in cs if not _is_low_value_candidate(c)]
+    if not shown:
+        return ('<section class="chapter" id="sec-candidates"><h2>候选清单（不构成疑点）</h2>'
+                '<div class="empty">本次未发现达到标准的图片疑点：没有跨图复用或 PS 痕迹。'
+                '<br>文字标签、坐标轴字形、同图切片这类低价值线索已不计入——它们几乎不可能出错，'
+                '列出来只会把真线索埋掉。</div></section>')
     rows: list[str] = []
     data: dict[str, dict] = {}
-    for c in main:
+    for c in shown:
         cid = str(c.get("id") or "")
         loc = c.get("location") if isinstance(c.get("location"), dict) else {}
         thumbs: list[str] = []
@@ -748,25 +782,13 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
             f'<td><span class="tag">{esc(c.get("source"))}</span></td></tr>')
 
     js = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
-    noise_html = ""
-    if noise:
-        items = "".join(
-            f'<li><b>{esc(c.get("id"))}</b> '
-            f'{esc(_plain_note(c.get("note") or "") or (c.get("note") or ""))} '
-            f'<span class="tag">{esc(c.get("source"))}</span></li>'
-            for c in noise)
-        noise_html = (f'<details class="cand-noise"><summary>另有 {len(noise)} 条切片伪影'
-                      f'（同一幅图内的小块或相邻切片，像素差 &lt; {slice_tol}，'
-                      f'是切图/压缩误差，不算跨图复用）</summary><ul>{items}</ul></details>')
     body = (f'<table class="cand"><thead><tr><th>编号</th><th>slot</th><th>位置（可点开看图）</th>'
-            f'<th>说明</th><th>来源</th></tr></thead><tbody>{"".join(rows)}</tbody></table>'
-            if rows else '<div class="empty">主表无条目（候选都是切片伪影，见下方折叠）。</div>')
+            f'<th>说明</th><th>来源</th></tr></thead><tbody>{"".join(rows)}</tbody></table>')
     return (f'<section class="chapter" id="sec-candidates"><h2>候选清单（不构成疑点）</h2>'
             f'<div class="chapter-note">这些是未达 L2 的线索：只有定位、没有分值，'
             f'或来自前置筛查 / 人工清单。按规则不得写成“疑点”。'
-            f'<strong>点缩略图可直接看工具比对过的那张图</strong>（跨图对并排 A/B）。'
-            f'{(f"已把 {len(noise)} 条切片伪影折叠到下方。" if noise else "")}</div>'
-            f'{body}{noise_html}'
+            f'<strong>点缩略图可直接看工具比对过的那张图</strong>（跨图对并排 A/B）。</div>'
+            f'{body}'
             # cand-data 必须先于弹窗脚本：脚本里要读它，顺序反了就永远拿到空对象
             f'<script type="application/json" id="cand-data">{js}</script>'
             f'{_cand_dialog()}'
@@ -957,6 +979,43 @@ def _coverage_rows(ledger: dict) -> list[tuple[str, str, str, str]]:
     return rows
 
 
+STATUS_PLAIN = {
+    "NO_CAPABILITY": "本工具没有这项能力",
+    "UNAVAILABLE": "缺源数据，做不了",
+    "OPTIONAL_MISSING": "可选组件没装",
+    "PARTIAL": "只做了一半",
+    "SKIPPED": "跳过",
+    "OK": "已执行",
+    "RUN": "已执行",
+}
+REF_PLAIN = {
+    "env.json": "环境自检记录",
+    "n_values.txt": "样本量抽录",
+    "ref_sample.json": "参考文献抽样",
+    "figure_refs.txt": "图号归集",
+    "paper.txt": "论文全文",
+    "channel_stdout.txt": "通道检查输出",
+}
+
+
+def _status_plain(st: str) -> str:
+    return STATUS_PLAIN.get(st, st)
+
+
+def _ref_plain(ref: str) -> str:
+    """证据指针改成人话：读者不该为了看懂「为什么没查」去翻 yaml。"""
+    if not ref:
+        return "—"
+    if ref.startswith("references/routing.yaml#"):
+        return f"规则 {ref.split('#', 1)[1]}"
+    name = Path(ref).name
+    if name in REF_PLAIN:
+        return REF_PLAIN[name]
+    if ref.endswith((".json", ".txt", ".yaml", ".yml")):
+        return f"见 {name}"
+    return ref
+
+
 def render_coverage(ledger: dict) -> str:
     """覆盖度摘要：零结论时把「查了几个 / 没查几个 / 为什么没查」摆到台面上。"""
     counts = ledger.get("counts") or {}
@@ -977,11 +1036,11 @@ def render_coverage(ledger: dict) -> str:
     table = ""
     if skipped:
         body = "".join(
-            f"<tr><td>{esc(s)}</td><td><span class='cov-st'>{esc(st)}</span></td>"
-            f"<td>{esc(reason)}</td><td>{esc(ref)}</td></tr>"
+            f"<tr><td>{esc(s)}</td><td><span class='cov-st'>{esc(_status_plain(st))}</span></td>"
+            f"<td>{esc(reason)}</td><td>{esc(_ref_plain(ref))}</td></tr>"
             for s, st, reason, ref in skipped)
-        table = ('<table class="cov"><thead><tr><th>未执行 / 降级的 slot</th><th>状态</th>'
-                 '<th>原因</th><th>证据指针</th></tr></thead><tbody>' + body + '</tbody></table>')
+        table = ('<table class="cov"><thead><tr><th>未执行 / 降级的检查项</th><th>状态</th>'
+                 '<th>原因</th><th>依据</th></tr></thead><tbody>' + body + '</tbody></table>')
 
     warn = ""
     if not findings:
@@ -1084,6 +1143,39 @@ window.addEventListener('afterprint', function () {
 """
 
 
+CLAIM_STRENGTH = {"strong": "证据较强", "partial": "证据部分", "weak": "证据偏弱"}
+
+
+def render_logic_chain(ledger: dict) -> str:
+    """论文逻辑链：每次打假都要有一段「整套论证怎么走的」，即使没有逻辑疑点。
+
+    数据来自 ledger.logic_chain（由执行者读全文归纳，不是脚本产出）。
+    """
+    lc = ledger.get("logic_chain")
+    if not isinstance(lc, dict) or not (lc.get("summary") or lc.get("claims")):
+        return ""
+    claims = lc.get("claims") or []
+    items = "".join(
+        f'<li><span class="lc-claim">{esc(c.get("claim") or "")}</span>'
+        f'<span class="lc-ev">{esc(c.get("evidence") or "")}</span>'
+        f'<span class="lc-st" data-s="{esc(c.get("strength") or "")}">'
+        f'{esc(CLAIM_STRENGTH.get(c.get("strength"), "未评"))}</span></li>'
+        for c in claims)
+    weak = lc.get("weak_links") or []
+    weak_html = ("<ul>" + "".join(f"<li>{esc(w)}</li>" for w in weak) + "</ul>"
+                 if weak else '<p class="lc-none">未发现明显断链。</p>')
+    src = lc.get("source")
+    src_note = f'<div class="chapter-note">来源：{esc(src)}。</div>' if src else ""
+    return (f'<section class="chapter" id="sec-logic"><h2>论文逻辑链</h2>{src_note}'
+            f'<div class="logic-card">'
+            f'<div class="lc-row"><b>要回答的问题</b><span>{esc(lc.get("question") or "")}</span></div>'
+            f'<div class="lc-row"><b>用的手段</b><span>{esc(lc.get("method") or "")}</span></div>'
+            f'<div class="lc-row"><b>主张与证据</b><ol class="lc-claims">{items}</ol></div>'
+            f'<div class="lc-row"><b>最薄的环节</b>{weak_html}</div>'
+            f'<div class="lc-sum"><b>整链一句话</b><p>{esc(lc.get("summary") or "")}</p></div>'
+            f'</div></section>')
+
+
 def build_html(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> str:
     tpl = TEMPLATE.read_text(encoding="utf-8")
     css = CSS_PATH.read_text(encoding="utf-8")
@@ -1107,6 +1199,7 @@ def build_html(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> st
         "{{META_ROWS}}": render_meta(ledger),
         "{{BANNERS}}": render_banners(ledger),
         "{{COVERAGE}}": render_coverage(ledger),
+        "{{LOGIC_CHAIN}}": render_logic_chain(ledger),
         "{{TOC}}": render_toc(ledger),
         "{{SECTIONS}}": render_sections(ledger, base, embed),
         "{{MANUAL}}": render_manual(ledger, base, embed),

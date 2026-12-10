@@ -1,9 +1,9 @@
 ---
 name: paper-forensics
-version: 1.4.6
+version: 1.5.0
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
-description_zh: "给一篇已发表论文做发表后质疑：按 14 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
+description_zh: "给一篇已发表论文做发表后质疑：按 15 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
 description_en: "Post-publication paper scrutiny: dispatch existing audit scripts across 14 forensic slots, then render a self-contained HTML report with quantitative evidence. Modes are quick, full and defense."
 description: "论文打假取证总则。给一篇已发表论文，按 slot 路由调度 integrity-auditor 等 skill 的取证脚本，产出带定量证据的 HTML 质疑材料。三种模式：quick 单点质疑 / full 全文体检 / defense 应诉自证。只调度，不执行；不自己比对图片、不自己算 p 值。"
 ---
@@ -136,7 +136,7 @@ python scripts/render_report.py --ledger <run_dir>/ledger.json --out-dir <run_di
 ### 覆盖度守恒（2026-12-08 实测补，最容易被忽略的一条）
 
 `findings[]` 为空时，1–10 号 lint 全是空集真值 → 全 PASS，但那不代表"查过了"。
-所以 ledger 必须写 **`slot_status[]`**：14 个 slot 逐条给 `status`（`RUN` / `PARTIAL` /
+所以 ledger 必须写 **`slot_status[]`**：15 个 slot 逐条给 `status`（`RUN` / `PARTIAL` /
 `UNAVAILABLE` / `NO_CAPABILITY` / `MISSING_ASSET` / `OPTIONAL_MISSING`），非 `RUN` 必须有 `reason`。
 渲染器据此在 full 版顶部与 lite 版都输出**覆盖度摘要**（执行几个 / 未执行几个 / 各自原因），
 并附一句"0 条 L2 结论不等于已排除"。lint 第 11 条复核：`slots_run + slots_skipped == slots_planned`，

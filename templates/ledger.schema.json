@@ -7,6 +7,30 @@
   "description": "lint 由 render_report.py 运行时回填，提交方不要求自带；findings 必须显式存在，0 条结论写 []。缺必填键 → 渲染器退出码 2、不写 HTML（redlines.md D 节）。",
   "properties": {
     "schema_version": {"enum": ["1.0", "1.1"], "description": "1.1 起支持 slot_status[] 与 guard_status"},
+    "logic_chain": {
+      "type": ["object", "null"],
+      "description": "论文逻辑链。每次打假都应提供（即使没有逻辑疑点）：由执行者读全文归纳，不是脚本产出。缺省时报告不显示该节。",
+      "additionalProperties": true,
+      "properties": {
+        "source": {"type": "string"},
+        "question": {"type": "string"},
+        "method": {"type": "string"},
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["claim"],
+            "properties": {
+              "claim": {"type": "string"},
+              "evidence": {"type": "string"},
+              "strength": {"enum": ["strong", "partial", "weak"]}
+            }
+          }
+        },
+        "weak_links": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"}
+      }
+    },
     "run": {
       "type": "object",
       "required": ["run_id", "mode", "paper", "started_at", "env"],

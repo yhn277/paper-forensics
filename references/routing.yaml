@@ -135,6 +135,27 @@ enum:                    # 封闭枚举：14 个检测 slot + 1 个前置筛查
 routes:
 
   # ================= 图片轨 =================
+  - id: R-LOGIC-01
+    slot: logic.chain
+    detection: 论文论证链（问题 → 手段 → 主张 → 证据 → 最薄环节）
+    primary: null
+    action: "执行者读全文（paper.txt + 图注 + 方法）归纳，不调外部脚本；没有逻辑疑点也必须写"
+    requires_assets: []
+    requires_env: []
+    modes: [quick, full, defense]
+    outputs_to: logic_chain
+    gates: []
+    evidence_level: L1
+    gives: [要回答的问题, 用的手段, 主张与证据, 最薄的环节, 整链一句话]
+    params: "summary 必填；weak_links 可为空（报告显示「未发现明显断链」）；claims[].strength 取 strong/partial/weak"
+    never:
+      - "只读摘要就下判断（摘要会隐藏断链）"
+      - "把「未发现断链」写成「论证成立」"
+      - "替作者改稿或润色原文"
+    manual_review: false
+    est: "2–4 min"
+    why: "读者先要知道这篇论文想证明什么、证据够不够；没有这条，后面所有疑点都悬空"
+
   - id: R-IMG-01
     slot: image.duplicate
     detection: 图片整体复用（跨图/跨面板）
