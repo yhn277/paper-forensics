@@ -742,10 +742,13 @@ def render_evidence(ledger: dict, base: Path, embed: bool) -> str:
             + (f'<div class="evi-foot">{esc(note)}</div>' if note else "")
             + "</div>")
     return ('<section class="chapter" id="sec-evidence"><h2>证据对照（A / B 两处对号）</h2>'
+            # 默认收起：命中多时一屏放不下，读者应先看结论、需要核对再展开
+            f'<details class="fold"><summary>{len(cards)} 组图片对照'
+            '（点击展开，A/B 并排逐组核对）</summary>'
             f'<div class="chapter-note">本节只搬运本轮已算出的图片比对：{len(cards)} 组。'
             '分值、方向、坐标来自工具原始输出，未做二次判断；'
             '数值类的逐行对照在「数据疑点」里。</div>'
-            + "".join(cards) + "</section>")
+            + "".join(cards) + "</details></section>")
 
 
 def render_capability_gaps(ledger: dict) -> str:
@@ -1129,6 +1132,13 @@ def render_toc(ledger: dict, base: Path | None = None) -> str:
                    + (f'<ul class="toc-sub">{sub}</ul>' if sub else "") + "</li>")
     if ledger.get("manual_review"):
         pass  # 能力缺口并进覆盖度，目录不再单列
+    n_evi = sum(1 for b in ("findings", "candidates", "manual_review")
+                for it in (ledger.get(b) or [])
+                if it.get("pair") and not str(it.get("slot") or "").startswith(("num.", "table.")))
+    if n_evi:
+        lis.append(f'<li><a href="#sec-evidence">证据对照（A / B 两处对号）</a>'
+                   f'<span class="sev">（{n_evi}）</span></li>')
+
     cands = [c for c in (ledger.get("candidates") or []) if not _is_low_value_candidate(c)]
     if base is not None:
         cands = [c for c in cands

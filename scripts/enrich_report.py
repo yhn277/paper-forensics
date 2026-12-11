@@ -171,11 +171,13 @@ def build_section(led: dict, base: Path) -> str:
     if not items:
         return ""
     parts = ['<section class="chapter" id="sec-evidence"><h2>证据对照（A / B 两处对号）</h2>'
+             f'<details class="fold"><summary>{len(items)} 组图片对照'
+             '（点击展开，A/B 并排逐组核对）</summary>'
              f'<div class="chapter-note">本节只搬运本轮已算出的图片比对：{len(items)} 组。'
              '分值、方向、坐标均来自工具原始输出，未做二次判断。</div>']
     for it in items:
         parts.append(render_pair(it, base))
-    parts.append("</section>")
+    parts.append("</details></section>")
     return "\n".join(parts)
 
 
