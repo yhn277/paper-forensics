@@ -33,6 +33,7 @@ import argparse
 import base64
 import hashlib
 import html
+import io
 import json
 import re
 import sys
@@ -50,6 +51,9 @@ GUARD_STATUSES = {"SAME-SOURCE-ADJACENT", "KP-SATURATED", "OUT-OF-DOMAIN"}
 TOOL_STATUSES = {"OK", "PARTIAL", "LOAD_FAILED", "NO_INPUT", "UNPARSED-DOMINANT"}
 SKIP_STATUSES = {"UNAVAILABLE", "NO_CAPABILITY", "MISSING_ASSET", "OPTIONAL_MISSING", "PARTIAL"}
 ALL_SLOT_STATUSES = {"RUN"} | SKIP_STATUSES
+
+EVIDENCE_MAX_PX = 480     # 证据对照里内嵌图的长边上限（点开可看原图）
+THUMB_MAX_PX = 360       # 候选缩略图的长边上限
 
 SEV_CN = {"critical": "极高", "high": "高", "medium": "中", "low": "低"}
 SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -351,14 +355,38 @@ def resolve_img(p: str, base: Path) -> Path | None:
     return None
 
 
-def img_tag(src: Path, embed: bool) -> str:
-    if embed:
-        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-                ".tif": "image/tiff", ".tiff": "image/tiff", ".svg": "image/svg+xml"}.get(
-            src.suffix.lower(), "application/octet-stream")
-        b64 = base64.b64encode(src.read_bytes()).decode("ascii")
-        return f"data:{mime};base64,{b64}"
-    return src.as_posix()
+def img_tag(src: Path, embed: bool, max_px: int | None = None, quality: int = 82) -> str:
+    """内嵌图片；给了 `max_px` 就先降采样再编码成 JPEG。
+
+    为什么降：一篇论文几十组对照，原图直接 base64 能把报告推到几 MB——
+    翻页卡、发邮件发不出去，读者也不需要在这个页面里数像素。
+    页面里只要能看清"是不是同一块"，真要看原始像素就点开原图（本地文件，不经过报告）。
+    """
+    if not embed:
+        return src.as_posix()
+    if max_px and src.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}:
+        try:
+            from PIL import Image
+            im = Image.open(src)
+            if max(im.size) > max_px:
+                im.thumbnail((max_px, max_px), Image.LANCZOS)
+            if im.mode in ("RGBA", "LA", "P"):
+                rgba = im.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[-1])
+                im = bg
+            else:
+                im = im.convert("RGB")
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=quality, optimize=True)
+            return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+        except Exception:
+            pass          # 读不了就退回原字节：宁可大一点，也不要坏图
+    mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".tif": "image/tiff", ".tiff": "image/tiff", ".svg": "image/svg+xml"}.get(
+        src.suffix.lower(), "application/octet-stream")
+    b64 = base64.b64encode(src.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{b64}"
 
 
 def svg_overlay(anns: list[dict], w: int, h: int) -> str:
@@ -498,7 +526,7 @@ def render_finding(f: dict, base: Path, embed: bool) -> str:
     if det.get("compare_image"):
         p = resolve_img(det["compare_image"], base)
         if p:
-            probe_subs.append(("比对图", f'<img src="{img_tag(p, embed)}" alt="比对图" '
+            probe_subs.append(("比对图", f'<img src="{img_tag(p, embed, 900)}" alt="比对图" '
                                         f'style="max-width:100%;border:1px solid #e3ddd1">'))
     kp = (f.get("evidence") or {}).get("kp")
     if kp is not None:
@@ -733,10 +761,12 @@ def render_evidence(ledger: dict, base: Path, embed: bool) -> str:
             f'<span class="evi-metric">A ↔ B · ' + (" · ".join(bits) or "无分值") + "</span></div>"
             f'<div class="evi-grid">'
             f'<figure class="evi-side a"><span class="side-tag">A</span>'
-            f'<img src="{img_tag(sa, embed)}" alt="{esc(_fig_label(a))}" loading="lazy">'
+            f'<a href="{sa.as_uri()}" target="_blank" rel="noopener" title="点开看原图（本机文件）">'
+            f'<img src="{img_tag(sa, embed, EVIDENCE_MAX_PX)}" alt="{esc(_fig_label(a))}" loading="lazy"></a>'
             f"<figcaption>{esc(_fig_label(a))}</figcaption></figure>"
             f'<figure class="evi-side b"><span class="side-tag">B</span>'
-            f'<img src="{img_tag(sb, embed)}" alt="{esc(_fig_label(b))}" loading="lazy">'
+            f'<a href="{sb.as_uri()}" target="_blank" rel="noopener" title="点开看原图（本机文件）">'
+            f'<img src="{img_tag(sb, embed, EVIDENCE_MAX_PX)}" alt="{esc(_fig_label(b))}" loading="lazy"></a>'
             f"<figcaption>{esc(_fig_label(b))}</figcaption></figure>"
             f"</div>"
             + (f'<div class="evi-foot">{esc(note)}</div>' if note else "")
@@ -955,8 +985,8 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
                 f'<div class="thumb-cell">'
                 f'<button type="button" class="thumb" data-cand="{esc(cid)}" '
                 f'data-side="{esc(side)}" title="点开看图：{esc(cap)}">'
-                f'<img id="{esc(tid)}" src="{img_tag(src, embed)}" '
-                f'alt="{esc(cap)}" loading="lazy"></button>'
+                f'<img id="{esc(tid)}" src="{img_tag(src, embed, THUMB_MAX_PX)}" '
+                f'data-path="{esc(src.as_uri())}" alt="{esc(cap)}" loading="lazy"></button>'
                 f'<span class="chip">{esc(side.upper())} · {esc(_panel_short(short))}</span></div>')
             payload.append({"key": tid, "caption": cap,
                             "note": "重裁（非比对原件）" if im.get("recovered") else ""})
@@ -1004,9 +1034,11 @@ def _cand_dialog() -> str:
   <div id="dlg-grid" class="dlg-grid"></div>
   <dl id="dlg-meta" class="dlg-meta"></dl>
   <p id="dlg-note" class="dlg-note"></p>
+  <p class="dlg-hint">页内是缩略图（长边 __THUMB_PX__px）。要看原始像素，点下面的「打开原图」，
+    用系统看图打开本地原文件——报告本身不带原图，所以体积小。</p>
   <footer class="dlg-foot">
-    <button type="button" id="dlg-zoom">原尺寸</button>
-    <a id="dlg-dl" download>下载原图</a>
+    <button type="button" id="dlg-zoom">放大</button>
+    <a id="dlg-dl" target="_blank" rel="noopener">打开原图（本机文件）</a>
   </footer>
 </dialog>
 <script>
@@ -1032,7 +1064,7 @@ def _cand_dialog() -> str:
     grid.innerHTML = '';
     grid.classList.toggle('zoomed', false);
     zoomed = false;
-    zoomBtn.textContent = '原尺寸';
+    zoomBtn.textContent = '放大';
     (d.images || []).forEach(function (im) {
       var el = document.getElementById(im.key);
       var fig = document.createElement('figure');
@@ -1064,8 +1096,8 @@ def _cand_dialog() -> str:
       note.textContent = d.note || '';
     }
     var first = document.querySelector('[data-cand="' + id + '"] img');
-    if (first) { dl.href = first.src; dl.download = (d.images[0] && d.images[0].caption) || 'image.png'; }
-    else { dl.removeAttribute('href'); }
+    var path = first && first.getAttribute('data-path');
+    if (path) { dl.href = path; } else { dl.removeAttribute('href'); }
     dlg.showModal();
     document.body.classList.add('dlg-open');
     document.getElementById('dlg-close').focus();
@@ -1084,11 +1116,11 @@ def _cand_dialog() -> str:
   zoomBtn.addEventListener('click', function () {
     zoomed = !zoomed;
     grid.classList.toggle('zoomed', zoomed);
-    zoomBtn.textContent = zoomed ? '适应窗口' : '原尺寸';
+    zoomBtn.textContent = zoomed ? '适应窗口' : '放大';
   });
 })();
 </script>
-"""
+""".replace("__THUMB_PX__", str(THUMB_MAX_PX))
 
 
 def render_chart(findings: list[dict]) -> str:

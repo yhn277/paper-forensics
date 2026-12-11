@@ -352,3 +352,14 @@ table.zoom td.hit { background: #fdeceb; color: #a3231b; font-weight: 700; }
 ul.gaplist { margin: 10px 0 0 20px; padding: 0; font: 13px/1.85 system-ui, sans-serif; }
 ul.gaplist li { margin: 0 0 8px; }
 .gap-how { color: var(--muted); font-size: 12.5px; }
+
+/* ---------- 证据对照：页内缩略图，点开看原图 ---------- */
+/* 统一 220px 高的等比容器：两张图并排时上下对齐，
+   不按原图尺寸撑开（原来 width:auto 会让一栏宽一栏窄，中间空一大块） */
+#sec-evidence .evi-side a { display: flex; align-items: center; justify-content: center;
+                            height: 220px; background: #fff; border: 1px solid var(--line);
+                            cursor: zoom-in; }
+#sec-evidence .evi-side img { max-width: 100%; max-height: 100%; width: auto; height: auto;
+                              border: 0; background: transparent; }
+.dlg-hint { font: 12px/1.7 system-ui, sans-serif; color: var(--muted);
+            margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed var(--line); }
