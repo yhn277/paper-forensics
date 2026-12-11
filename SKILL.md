@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.7.0
+version: 1.8.0
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给一篇已发表论文做发表后质疑：按 15 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
@@ -108,8 +108,9 @@ quick / defense 不自动装环境。
 | `scripts/run_tool.py` | stdout 解析 / 稳定退出码 / G1.c 相邻过滤 / G1.d 饱和与适用域 / 调用级状态（LOAD_FAILED/NO_INPUT/UNPARSED）/ ASCII 暂存 / ORB 跨块补漏与断点续跑 | 调度外部脚本时 |
 | `scripts/fetch_source_data.py` | 从 DOI/期刊页抓 Source Data（xlsx/zip）到 `source_data/`；Nature/Springer 的源数据就挂在期刊页上，不要直接判「无 XLSX」 | 数字轨开跑前 |
 | `scripts/source_data_scan.py` | 源数据重复检测（`num.duplicate` 的降级版）：同列重复 / 跨表逐位相等 / 固定差值 / 固定比例 | 拿到 xlsx 后 |
+| `scripts/image_scan.py` | 跨图「同源块」扫描：整块 32×32 相关 + **多尺度包含搜索**（小块被缩放/嵌进大图）。补 dHash 全比漏掉的一类——两处尺寸差得远、或一边整块一边被切成条时，整面板 dHash 永远对不上。自带 `--selftest` | dHash / ORB 跑完后补漏 |
 | `scripts/backfill_candidate_images.py` | 从 `location.panel` 回填 `candidates[].images[]`，候选行才能点开看图（缺失时按坐标重裁） | 出报告前，候选清单要显示图时 |
-| `scripts/attach_evidence.py` | 给图片候选补 `pair`（A/B 两侧 + 图号/页/面板/坐标 + 分值 + 方向），给数字候选补 `table`（逐行对照，相等格标红）。**只搬运 work/ 里已算出的结果，不重跑工具** | 出报告前必跑；否则报告只有单图、对不上号 |
+| `scripts/attach_evidence.py` | 给图片候选补 `pair`（A/B 两侧 + 图号/页/面板/坐标 + 分值 + 方向）；把数值类线索搬进 `data_tables`（**数据疑点**用，逐行对照、相等格标红），不再留在候选清单。**只搬运 work/ 里已算出的结果，不重跑工具** | 出报告前必跑 |
 | `references/gates.md` | 四条门禁的可执行判定 | 跑 image.* 前 |
 | `references/evidence-grading.md` | L0–L3 / 疑似与确认 / defense 三段 | 写 finding 前 |
 | `references/gaps.md` | 三处硬缺口的人工清单与话术边界 | 遇到条带/拼接/流式时 |

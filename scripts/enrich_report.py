@@ -6,11 +6,13 @@
     做成后处理，任何版本的 report-full.html 都能用，也不会因为一处样式改动牵动路由逻辑。
 
 它只做三件事：
-  1. 在候选/人工复查之前插入一节「证据对照」，把 A/B 两图并排放好；
-  2. 把数字类重复做成逐行对照表，相等的格子标红；
-  3. 幂等：重复运行只替换这一节，不会叠加。
+  1. 在候选清单之前插入一节「证据对照」，把 A/B 两图并排放好；
+  2. 幂等：重复运行只替换这一节，不会叠加。
 
-前置：`attach_evidence.py` 已把 `pair` / `table` 写进 ledger。
+数值类的逐行对照**不在这里**——它归「数据疑点」，由 `render_report.py` 直接渲染。
+v1.8.0 起渲染器已内置这一节，本脚本只用于给旧版 HTML 补节。
+
+前置：`attach_evidence.py` 已把 `pair` 写进 ledger。
 
 用法：
     python scripts/enrich_report.py --html <run>/report-full.html \\
@@ -156,26 +158,23 @@ def render_table(t: dict) -> str:
 
 
 def build_section(led: dict, base: Path) -> str:
+    """只做图片 A/B。数值类的逐行对照表归「数据疑点」，由 render_report 直接渲染——
+    同一批数字出现在两节里，读者会以为是两处问题。"""
     items = []
     for bucket in ("findings", "candidates", "manual_review"):
         for it in (led.get(bucket) or []):
-            if it.get("pair") or it.get("table"):
-                items.append(it)
-    if led.get("source_table"):
-        items.append({"id": "SRC-DATA", "table": led["source_table"]})
+            if not it.get("pair"):
+                continue
+            if str(it.get("slot") or "").startswith(("num.", "table.")):
+                continue
+            items.append(it)
     if not items:
         return ""
-    parts = []
-    n_pair = sum(1 for i in items if i.get("pair"))
-    n_tab = sum(1 for i in items if i.get("table"))
-    parts.append('<section class="chapter" id="sec-evidence"><h2>证据对照（A / B 两处对号）</h2>'
-                 f'<div class="chapter-note">本节只搬运本轮已算出的比对结果：{n_pair} 组图片对照、'
-                 f'{n_tab} 组数据对照。分值、方向、坐标均来自工具原始输出，未做二次判断。</div>')
+    parts = ['<section class="chapter" id="sec-evidence"><h2>证据对照（A / B 两处对号）</h2>'
+             f'<div class="chapter-note">本节只搬运本轮已算出的图片比对：{len(items)} 组。'
+             '分值、方向、坐标均来自工具原始输出，未做二次判断。</div>']
     for it in items:
-        if it.get("pair"):
-            parts.append(render_pair(it, base))
-        if it.get("table"):
-            parts.append(render_table(it["table"]))
+        parts.append(render_pair(it, base))
     parts.append("</section>")
     return "\n".join(parts)
 
@@ -208,8 +207,7 @@ def main() -> int:
         doc = doc.replace("</body>", block + "\n</body>", 1)
 
     hp.write_text(doc, encoding="utf-8")
-    print(f"已注入证据对照：{doc.count('class=\"evi\"')} 组图对照 · "
-          f"{doc.count('<table class=\"data\">')} 张表 → {hp.name}")
+    print(f"已注入证据对照：{doc.count('class=\"evi\"')} 组图对照 → {hp.name}")
     return 0
 
 

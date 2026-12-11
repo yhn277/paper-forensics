@@ -2,79 +2,205 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "paper-forensics ledger",
   "type": "object",
-  "required": ["schema_version", "run", "candidates", "findings"],
+  "required": [
+    "schema_version",
+    "run",
+    "candidates",
+    "findings"
+  ],
   "additionalProperties": true,
   "description": "lint 由 render_report.py 运行时回填，提交方不要求自带；findings 必须显式存在，0 条结论写 []。缺必填键 → 渲染器退出码 2、不写 HTML（redlines.md D 节）。",
   "properties": {
-    "schema_version": {"enum": ["1.0", "1.1"], "description": "1.1 起支持 slot_status[] 与 guard_status"},
+    "schema_version": {
+      "enum": [
+        "1.0",
+        "1.1"
+      ],
+      "description": "1.1 起支持 slot_status[] 与 guard_status"
+    },
     "logic_chain": {
-      "type": ["object", "null"],
+      "type": [
+        "object",
+        "null"
+      ],
       "description": "论文逻辑链。每次打假都应提供（即使没有逻辑疑点）：由执行者读全文归纳，不是脚本产出。缺省时报告不显示该节。",
       "additionalProperties": true,
       "properties": {
-        "source": {"type": "string"},
-        "question": {"type": "string"},
-        "method": {"type": "string"},
+        "source": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
         "claims": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["claim"],
+            "required": [
+              "claim"
+            ],
             "properties": {
-              "claim": {"type": "string"},
-              "evidence": {"type": "string"},
-              "strength": {"enum": ["strong", "partial", "weak"]}
+              "claim": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "strength": {
+                "enum": [
+                  "strong",
+                  "partial",
+                  "weak"
+                ]
+              }
             }
           }
         },
-        "weak_links": {"type": "array", "items": {"type": "string"}},
-        "summary": {"type": "string"}
+        "weak_links": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "type": "string"
+        }
       }
     },
     "run": {
       "type": "object",
-      "required": ["run_id", "mode", "paper", "started_at", "env"],
+      "required": [
+        "run_id",
+        "mode",
+        "paper",
+        "started_at",
+        "env"
+      ],
       "properties": {
-        "run_id": {"type": "string", "pattern": "^[0-9]{8}-[0-9]{4}_[A-Za-z0-9._-]+$"},
-        "mode": {"enum": ["quick", "full", "defense"]},
+        "run_id": {
+          "type": "string",
+          "pattern": "^[0-9]{8}-[0-9]{4}_[A-Za-z0-9._-]+$"
+        },
+        "mode": {
+          "enum": [
+            "quick",
+            "full",
+            "defense"
+          ]
+        },
         "paper": {
           "type": "object",
-          "required": ["title"],
+          "required": [
+            "title"
+          ],
           "properties": {
-            "title": {"type": "string"},
-            "journal": {"type": ["string", "null"]},
-            "doi": {"type": ["string", "null"]},
-            "authors": {"type": ["string", "null"]},
-            "published": {"type": ["string", "null"]},
-            "file": {"type": ["string", "null"]},
-            "pages": {"type": ["integer", "null"]}
+            "title": {
+              "type": "string"
+            },
+            "journal": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "doi": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "authors": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "published": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "file": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pages": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
           }
         },
-        "started_at": {"type": "string"},
-        "finished_at": {"type": ["string", "null"]},
-        "operator": {"type": "string"},
+        "started_at": {
+          "type": "string"
+        },
+        "finished_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operator": {
+          "type": "string"
+        },
         "skills_used": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["name"],
+            "required": [
+              "name"
+            ],
             "properties": {
-              "name": {"type": "string"},
-              "version": {"type": ["string", "null"]},
-              "path": {"type": ["string", "null"]}
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             }
           }
         },
-        "env": {"type": "object", "description": "check_env.py 的 JSON 快照（records/verdict）"},
+        "env": {
+          "type": "object",
+          "description": "check_env.py 的 JSON 快照（records/verdict）"
+        },
         "degraded": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["capability", "reason"],
+            "required": [
+              "capability",
+              "reason"
+            ],
             "properties": {
-              "capability": {"type": "string"},
-              "reason": {"type": "string"},
-              "slots": {"type": "array", "items": {"type": "string"}}
+              "capability": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
             }
           }
         }
@@ -84,10 +210,18 @@
       "type": "object",
       "description": "slots_run + slots_skipped 必须等于 slots_planned；manual 是人工复查条目数，不参与守恒式。",
       "properties": {
-        "slots_planned": {"type": "integer"},
-        "slots_run": {"type": "integer"},
-        "slots_skipped": {"type": "integer"},
-        "manual": {"type": "integer"}
+        "slots_planned": {
+          "type": "integer"
+        },
+        "slots_run": {
+          "type": "integer"
+        },
+        "slots_skipped": {
+          "type": "integer"
+        },
+        "manual": {
+          "type": "integer"
+        }
       }
     },
     "slot_status": {
@@ -95,80 +229,187 @@
       "description": "14 个检测 slot 逐条留痕：把「查不了」从散文升级为结构化数据。非 RUN 必须给 reason；lint 第 11 条复核覆盖度守恒，零结论时据此渲染覆盖度摘要。",
       "items": {
         "type": "object",
-        "required": ["slot", "status"],
+        "required": [
+          "slot",
+          "status"
+        ],
         "properties": {
-          "slot": {"type": "string"},
-          "status": {"enum": ["RUN", "PARTIAL", "UNAVAILABLE", "NO_CAPABILITY", "MISSING_ASSET", "OPTIONAL_MISSING"]},
-          "reason": {"type": ["string", "null"]},
-          "evidence_ref": {"type": ["string", "null"], "description": "原始 stdout 路径 / 命令出处"},
-          "tool": {"type": ["string", "null"]}
+          "slot": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "RUN",
+              "PARTIAL",
+              "UNAVAILABLE",
+              "NO_CAPABILITY",
+              "MISSING_ASSET",
+              "OPTIONAL_MISSING"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原始 stdout 路径 / 命令出处"
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       }
     },
     "candidates": {
       "type": "array",
-      "description": "L1 / L1ᵖ / manual_checklist 产出。禁止出现分值。",
+      "description": "L1 / L1ᵖ / manual_checklist 产出。禁止出现分值。数值类线索不放这里——它们进 `data_tables`（数据疑点）。没有可用图的候选不渲染。",
       "items": {
         "type": "object",
-        "required": ["id", "slot", "note", "source", "evidence_level"],
+        "required": [
+          "id",
+          "slot",
+          "note",
+          "source",
+          "evidence_level"
+        ],
         "properties": {
-          "id": {"type": "string", "pattern": "^C-[0-9]{3}$"},
-          "slot": {"type": "string"},
-          "location": {"type": "object"},
-          "note": {"type": "string"},
-          "source": {"type": "string", "description": "pre.image_candidates | manual_checklist | kp_guard | MISSING_ASSET"},
-          "evidence_level": {"enum": ["L0", "L1", "L1p"]},
+          "id": {
+            "type": "string",
+            "pattern": "^C-[0-9]{3}$"
+          },
+          "slot": {
+            "type": "string"
+          },
+          "location": {
+            "type": "object"
+          },
+          "note": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "pre.image_candidates | manual_checklist | kp_guard | MISSING_ASSET"
+          },
+          "evidence_level": {
+            "enum": [
+              "L0",
+              "L1",
+              "L1p"
+            ]
+          },
           "images": {
             "type": "array",
             "description": "可选。候选行可直接点开的图；由 backfill_candidate_images.py 从 location.panel 回填。缺失时渲染成「无可用图（资产缺失）」，不影响出报告",
             "items": {
               "type": "object",
-              "required": ["path"],
+              "required": [
+                "path"
+              ],
               "properties": {
-                "path": {"type": "string", "description": "相对 run_dir 的路径，如 panels/Fig3/xxx.png"},
-                "caption": {"type": ["string", "null"]},
-                "side": {"enum": ["a", "b", "figure", null]},
-                "recovered": {"type": "boolean", "description": "按文件名坐标重裁（非比对原件）"}
+                "path": {
+                  "type": "string",
+                  "description": "相对 run_dir 的路径，如 panels/Fig3/xxx.png"
+                },
+                "caption": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "side": {
+                  "enum": [
+                    "a",
+                    "b",
+                    "figure",
+                    null
+                  ]
+                },
+                "recovered": {
+                  "type": "boolean",
+                  "description": "按文件名坐标重裁（非比对原件）"
+                }
               }
             }
           },
-          "images_note": {"type": ["string", "null"], "description": "无图原因；有 images 时可为空"}
+          "images_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "无图原因；有 images 时可为空"
+          }
         }
       }
     },
     "manual_review": {
       "type": "array",
-      "description": "工具无能力的项目：不写结论，把原图/原数据放进报告，交读者自查。",
+      "description": "工具无能力的项目：不写结论，把原图/原数据放进报告，交读者自查。渲染器在「覆盖度」里折叠显示，不再单开一节。两种写法都接受：完整形（id/slot/reason/checklist）或简写（item/why/how）。",
       "items": {
         "type": "object",
-        "required": ["id", "slot", "reason", "checklist"],
         "properties": {
-          "id": {"type": "string", "pattern": "^M-[0-9]{3}$"},
-          "slot": {"type": "string"},
-          "location": {"type": "object"},
-          "reason": {"type": "string", "description": "为什么本工具给不出证据"},
+          "id": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "checklist": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "item": {
+            "type": "string",
+            "description": "简写：条目名"
+          },
+          "why": {
+            "type": "string",
+            "description": "简写：为什么工具答不了"
+          },
+          "how": {
+            "description": "简写：可以怎么看（字符串或数组）",
+            "type": [
+              "string",
+              "array"
+            ]
+          },
           "images": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": ["path"],
-              "properties": {
-                "path": {"type": "string"},
-                "caption": {"type": ["string", "null"]}
-              }
+              "type": "object"
             }
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "item"
+            ]
           },
-          "table": {
-            "type": "object",
-            "properties": {
-              "headers": {"type": "array", "items": {"type": "string"}},
-              "rows": {"type": "array", "items": {"type": "array"}},
-              "caption": {"type": ["string", "null"]}
-            }
+          {
+            "required": [
+              "reason"
+            ]
           },
-          "checklist": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-          "flag": {"const": "存疑，需人工判断"}
-        }
+          {
+            "required": [
+              "why"
+            ]
+          }
+        ]
       }
     },
     "findings": {
@@ -176,37 +417,93 @@
       "items": {
         "type": "object",
         "required": [
-          "id", "slot", "location", "evidence", "quant", "severity",
-          "evidence_level", "claim", "status", "skill",
-          "what_it_did", "why_suspicious", "defense"
+          "id",
+          "slot",
+          "location",
+          "evidence",
+          "quant",
+          "severity",
+          "evidence_level",
+          "claim",
+          "status",
+          "skill",
+          "what_it_did",
+          "why_suspicious",
+          "defense"
         ],
         "properties": {
-          "id": {"type": "string", "pattern": "^F-[0-9]{3}$"},
-          "slot": {"type": "string"},
+          "id": {
+            "type": "string",
+            "pattern": "^F-[0-9]{3}$"
+          },
+          "slot": {
+            "type": "string"
+          },
           "location": {
             "type": "object",
-            "required": ["figure"],
+            "required": [
+              "figure"
+            ],
             "properties": {
-              "figure": {"type": "string"},
-              "panel": {"type": ["string", "null"]},
-              "page": {"type": ["integer", "null"]},
-              "cell": {"type": ["string", "null"]}
+              "figure": {
+                "type": "string"
+              },
+              "panel": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "page": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "cell": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             }
           },
           "evidence": {
             "type": "object",
             "description": "原始数值，字段随 slot 变化；image.* 必含 kp",
             "properties": {
-              "kp": {"type": "integer"},
-              "flatness_std": {"type": "number"},
-              "flatness_levels": {"type": "integer"},
-              "kp_status": {"enum": ["NO-DISCRIMINATIVE-POWER", "FLAT-IMAGE", "KP-SATURATED"]},
+              "kp": {
+                "type": "integer"
+              },
+              "flatness_std": {
+                "type": "number"
+              },
+              "flatness_levels": {
+                "type": "integer"
+              },
+              "kp_status": {
+                "enum": [
+                  "NO-DISCRIMINATIVE-POWER",
+                  "FLAT-IMAGE",
+                  "KP-SATURATED"
+                ]
+              },
               "guard_status": {
-                "enum": ["SAME-SOURCE-ADJACENT", "KP-SATURATED", "OUT-OF-DOMAIN"],
+                "enum": [
+                  "SAME-SOURCE-ADJACENT",
+                  "KP-SATURATED",
+                  "OUT-OF-DOMAIN"
+                ],
                 "description": "G1.c/G1.d 命中标记。带此字段的条目不得进 findings[]，须降级到 candidates[]（lint 第 4 条）"
               },
               "tool_status": {
-                "enum": ["OK", "PARTIAL", "LOAD_FAILED", "NO_INPUT", "UNPARSED-DOMINANT"],
+                "enum": [
+                  "OK",
+                  "PARTIAL",
+                  "LOAD_FAILED",
+                  "NO_INPUT",
+                  "UNPARSED-DOMINANT"
+                ],
                 "description": "G5 调用级状态。非 OK 的条目不得进 findings[]（lint 第 4 条）；LOAD_FAILED / NO_INPUT / UNPARSED-DOMINANT 表示“没跑成”，不许写成“无命中”"
               }
             }
@@ -217,79 +514,243 @@
             "description": "定量证据：每一项必须是 数值 + 阈值，不许形容词",
             "items": {
               "type": "object",
-              "required": ["name", "value", "threshold"],
+              "required": [
+                "name",
+                "value",
+                "threshold"
+              ],
               "properties": {
-                "name": {"type": "string"},
-                "value": {"type": ["number", "string"]},
-                "threshold": {"type": "string"},
-                "unit": {"type": ["string", "null"]}
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "threshold": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
               }
             }
           },
-          "severity": {"enum": ["low", "medium", "high", "critical"]},
-          "evidence_level": {"enum": ["L2", "L3"]},
-          "claim": {"type": "string"},
-          "status": {"enum": ["疑似", "确认"]},
+          "severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          },
+          "evidence_level": {
+            "enum": [
+              "L2",
+              "L3"
+            ]
+          },
+          "claim": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "疑似",
+              "确认"
+            ]
+          },
           "human_judgement_required": {
             "type": "boolean",
             "description": "假安全感场景：kp<150 / kp_status / 工具已知漏检特性 → 标题旁必须挂（存疑，需人工判断）"
           },
-          "upgrade_basis": {"enum": ["repeat_source", "author_admitted", "raw_metadata", null]},
-          "upgrade_evidence": {"type": ["string", "null"]},
+          "upgrade_basis": {
+            "enum": [
+              "repeat_source",
+              "author_admitted",
+              "raw_metadata",
+              null
+            ]
+          },
+          "upgrade_evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "skill": {
             "type": "object",
-            "required": ["name", "tool", "path_id"],
+            "required": [
+              "name",
+              "tool",
+              "path_id"
+            ],
             "properties": {
-              "name": {"type": "string"},
-              "tool": {"type": "string"},
-              "path_id": {"type": "string"},
-              "kind": {"enum": ["skill", "python", "manual_recipe", "external"]},
-              "invocation": {"enum": ["script", "manual_run", "manual_recipe"]},
-              "command": {"type": ["string", "null"]}
+              "name": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "path_id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "skill",
+                  "python",
+                  "manual_recipe",
+                  "external"
+                ]
+              },
+              "invocation": {
+                "enum": [
+                  "script",
+                  "manual_run",
+                  "manual_recipe"
+                ]
+              },
+              "command": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             }
           },
-          "what_it_did": {"type": "string", "description": "一句话：用了什么能力、分析了什么、得出什么结论"},
-          "why_suspicious": {"type": "string", "description": "哪条证据触发、阈值多少"},
+          "what_it_did": {
+            "type": "string",
+            "description": "一句话：用了什么能力、分析了什么、得出什么结论"
+          },
+          "why_suspicious": {
+            "type": "string",
+            "description": "哪条证据触发、阈值多少"
+          },
           "details": {
             "type": "object",
             "properties": {
-              "params": {"type": "object"},
-              "raw_output": {"type": "string"},
-              "compare_image": {"type": ["string", "null"]},
-              "kp_note": {"type": ["string", "null"]}
+              "params": {
+                "type": "object"
+              },
+              "raw_output": {
+                "type": "string"
+              },
+              "compare_image": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kp_note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             }
           },
           "defense": {
             "type": "object",
-            "required": ["expected_rebuttal", "hold_with", "cannot_answer"],
+            "required": [
+              "expected_rebuttal",
+              "hold_with",
+              "cannot_answer"
+            ],
             "properties": {
-              "expected_rebuttal": {"type": "string"},
-              "hold_with": {"type": "string"},
-              "cannot_answer": {"type": "string"}
+              "expected_rebuttal": {
+                "type": "string"
+              },
+              "hold_with": {
+                "type": "string"
+              },
+              "cannot_answer": {
+                "type": "string"
+              }
             }
           },
           "images": {
             "type": "object",
             "properties": {
-              "original": {"type": ["string", "null"]},
-              "annotated": {"type": ["string", "null"], "description": "必须为 null；标注走 annotations 叠加层"},
-              "sha256": {"type": ["string", "null"]},
-              "width": {"type": ["integer", "null"]},
-              "height": {"type": ["integer", "null"]}
+              "original": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "annotated": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "必须为 null；标注走 annotations 叠加层"
+              },
+              "sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "width": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "height": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
             }
           },
           "annotations": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["type"],
+              "required": [
+                "type"
+              ],
               "properties": {
-                "type": {"enum": ["box", "circle", "arrow", "label"]},
-                "x": {"type": "number"}, "y": {"type": "number"},
-                "w": {"type": "number"}, "h": {"type": "number"},
-                "x1": {"type": "number"}, "y1": {"type": "number"},
-                "x2": {"type": "number"}, "y2": {"type": "number"},
-                "label": {"type": "string"}
+                "type": {
+                  "enum": [
+                    "box",
+                    "circle",
+                    "arrow",
+                    "label"
+                  ]
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "w": {
+                  "type": "number"
+                },
+                "h": {
+                  "type": "number"
+                },
+                "x1": {
+                  "type": "number"
+                },
+                "y1": {
+                  "type": "number"
+                },
+                "x2": {
+                  "type": "number"
+                },
+                "y2": {
+                  "type": "number"
+                },
+                "label": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -300,25 +761,111 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["key", "title"],
+        "required": [
+          "key",
+          "title"
+        ],
         "properties": {
-          "key": {"enum": ["logic", "image", "data", "other"]},
-          "title": {"type": "string"},
-          "finding_ids": {"type": "array", "items": {"type": "string"}},
-          "empty_note": {"type": ["string", "null"], "description": "无 finding 时写'无'+检查范围"}
+          "key": {
+            "enum": [
+              "logic",
+              "image",
+              "data",
+              "other"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "finding_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "empty_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "无 finding 时写'无'+检查范围"
+          }
         }
       }
     },
     "lint": {
       "type": "object",
-      "required": ["items", "verdict"],
+      "required": [
+        "items",
+        "verdict"
+      ],
       "properties": {
-        "ran_at": {"type": "string"},
-        "items": {"type": "array", "items": {"type": "object"}},
-        "r1_hits": {"type": "integer"},
-        "verdict": {"enum": ["PASS", "FAIL"]}
+        "ran_at": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "r1_hits": {
+          "type": "integer"
+        },
+        "verdict": {
+          "enum": [
+            "PASS",
+            "FAIL"
+          ]
+        }
       }
     },
-    "report": {"type": "object"}
+    "report": {
+      "type": "object"
+    },
+    "data_tables": {
+      "type": "array",
+      "description": "数据疑点用的逐行对照：两侧数值并排，相等格标红。由 attach_evidence 从 work/source_scan.json 生成，不针对某篇论文。",
+      "items": {
+        "type": "object",
+        "properties": {
+          "claim": {
+            "type": "string",
+            "description": "一句话说清哪两处、差多少"
+          },
+          "note": {
+            "type": "string"
+          },
+          "caption": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array"
+            }
+          },
+          "hit_cells": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "相等格，用 \"行:列\" 索引（0 起）"
+          },
+          "hit_cols": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
   }
 }

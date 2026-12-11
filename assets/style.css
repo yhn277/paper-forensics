@@ -301,3 +301,54 @@ body.dlg-open { overflow: hidden; }
   .thumb { width: 84px; height: 84px; }
   .thumbs { break-inside: avoid; }
 }
+
+/* ---------- 可折叠区块（候选清单默认收起） ---------- */
+details.fold { margin: 10px 0 0; }
+details.fold > summary { cursor: pointer; list-style: none; font: 13px/1.6 system-ui, sans-serif;
+                         color: var(--accent); padding: 10px 14px; background: #faf8f3;
+                         border: 1px solid var(--line); }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: "▸ "; }
+details.fold[open] > summary::before { content: "▾ "; }
+details.fold[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+
+/* ---------- 数据疑点：逐行对照表（相等格标红） ---------- */
+article.data-fact { margin: 26px 0 30px; }
+article.data-fact > h3 { font-size: 15px; line-height: 1.65; margin: 0 0 6px; }
+article.data-fact > h3 .fid { font: 12px/1 system-ui, sans-serif; color: var(--muted);
+                              margin-right: 8px; }
+table.zoom { width: 100%; border-collapse: collapse; margin: 8px 0 6px;
+             font: 12.5px/1.6 ui-monospace, Consolas, monospace; }
+table.zoom th, table.zoom td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; }
+table.zoom th { background: #faf8f3; font: 600 12px/1.6 system-ui, sans-serif; }
+table.zoom td.hit { background: #fdeceb; color: #a3231b; font-weight: 700; }
+@media print { article.data-fact { break-inside: avoid; } }
+
+/* ---------- 证据对照（图片 A/B 并排） ---------- */
+#sec-evidence .evi { margin: 12px 0 16px; border: 1px solid var(--line); border-radius: 6px;
+                     background: #fffdf9; padding: 10px 12px; }
+#sec-evidence .evi-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline;
+                          font-size: 12.5px; line-height: 1.6; margin-bottom: 8px; }
+#sec-evidence .evi-title { font-weight: 700; }
+#sec-evidence .evi-metric { font-family: ui-monospace, Consolas, monospace; color: var(--muted); }
+#sec-evidence .evi-metric b { color: var(--ink); }
+#sec-evidence .evi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 720px) { #sec-evidence .evi-grid { grid-template-columns: 1fr; } }
+#sec-evidence .evi-side { margin: 0; position: relative; }
+#sec-evidence .evi-side img { display: block; width: 100%; height: auto;
+                              border: 1px solid var(--line); background: #fff; }
+#sec-evidence .side-tag { position: absolute; top: 6px; left: 6px; z-index: 2;
+                          font: 700 11px/1 system-ui, sans-serif; color: #fff;
+                          padding: 4px 7px; border-radius: 3px; }
+#sec-evidence .evi-side.a .side-tag { background: #1f5fbf; }
+#sec-evidence .evi-side.b .side-tag { background: #a3231b; }
+#sec-evidence .evi-side figcaption { font: 11.5px/1.55 ui-monospace, Consolas, monospace;
+                                     color: var(--muted); margin-top: 5px; word-break: break-all; }
+#sec-evidence .evi-foot { font-size: 12px; line-height: 1.6; color: var(--muted); margin-top: 8px;
+                          padding-top: 7px; border-top: 1px dashed var(--line); }
+@media print { #sec-evidence .evi { break-inside: avoid; } }
+
+/* ---------- 能力边界（覆盖度内，默认收起） ---------- */
+ul.gaplist { margin: 10px 0 0 20px; padding: 0; font: 13px/1.85 system-ui, sans-serif; }
+ul.gaplist li { margin: 0 0 8px; }
+.gap-how { color: var(--muted); font-size: 12.5px; }

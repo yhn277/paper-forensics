@@ -13,7 +13,7 @@
   - work/orb_batch.json      → flagged[]  : a, b, matches, orient, flag
   - work/dhash_parsed.json   → pairs[]    : a, b, dhash, ahash, flag
   - work/g1c-filtered.json   → keep[]     : a, b（带 panels/ 前缀）
-  - work/fig1c_vs_1f.json    → 两列数值 + n_equal
+  - work/source_scan.json    → hits[]（逐行对照由 source_data_scan 生成）
 
 用法：
     python scripts/attach_evidence.py \\
@@ -192,37 +192,98 @@ def pick_pair(needle: str, pairs: list[dict], run_dir: Path,
     }
 
 
-def build_num_table(run_dir: Path) -> dict | None:
-    """从 work/source_scan.json 取最硬的一条跨表命中，做成逐行对照（相等格标红）。
+def _score_hit(h: dict) -> tuple:
+    """排序：跨表逐位相等 > 固定差值/比例；同类型里看相等比例。"""
+    kind = 2 if h.get("kind") == "跨表逐位相等" else 1
+    n = max(1, h.get("n") or len(h.get("rows") or []))
+    return (kind, (h.get("eq") or 0) / n, n)
 
-    不再依赖某篇论文专用的 fig1c_vs_1f.json：只要 source_data_scan 跑过，任何论文都能出表。
+
+def _shape_key(rows: list) -> tuple:
+    """同一批数的指纹：行数 + 列数 + 首个数值（保留 4 位）。
+
+    不同脚本写同一列时精度不一样（7.368421053 / 7.36842105），直接比字符串会当成两批。
+    """
+    if not rows:
+        return ()
+    first = rows[0]
+    cell = ""
+    for v in first[1:]:
+        try:
+            cell = round(float(v), 4)
+            break
+        except (TypeError, ValueError):
+            continue
+    return (len(rows), len(first), cell)
+
+
+def _first_sentence(text: str, limit: int = 80) -> str:
+    """把一段技术 note 压成一行标题：取第一个句号/分号前的内容。"""
+    t = (text or "").strip().replace("\n", " ")
+    cut = min([i for i in (t.find("。"), t.find("；"), t.find(";"), len(t)) if i > 0] or [len(t)])
+    return (t[:cut] if cut <= limit else t[:limit] + "…").strip("。；; ")
+
+
+def _from_candidate(c: dict) -> dict:
+    """数值类候选 → 数据疑点卡片。
+
+    候选里的表可能嵌在 `table` 字段下（执行者写法不统一），这里一律摊平到顶层，
+    保证渲染器只认一套键。没表的只留文字说明，claim 取 note 首句。
+    """
+    tbl = c.get("table") if isinstance(c.get("table"), dict) else {}
+    rows = tbl.get("rows") or c.get("rows") or []
+    note = str(c.get("note") or "").strip()
+    claim = str(c.get("claim") or "").strip() or _first_sentence(note) or "数值线索"
+    out = {"claim": claim}
+    if rows:
+        out.update({
+            "headers": tbl.get("headers") or c.get("headers") or ["#", "A", "B", "差值"],
+            "rows": rows,
+            "hit_cells": tbl.get("hit_cells") or c.get("hit_cells") or [],
+            "hit_cols": tbl.get("hit_cols") or c.get("hit_cols") or [],
+        })
+        if tbl.get("caption"):
+            out["caption"] = tbl["caption"]
+    # claim 本身就是从 note 截出来的话，别再重复一遍
+    if note and not note.startswith(claim[:20]):
+        out["note"] = note
+    return out
+
+
+def build_data_tables(run_dir: Path, cap: int = 5) -> tuple[list[dict], int]:
+    """从 work/source_scan.json 生成「数据疑点」用的逐行对照（相等格标红）。
+
+    不依赖任何论文专用文件：只要 source_data_scan 跑过，任何论文都能出表。
+    返回 (前 cap 条对照, 总命中数)——总数只用来写一句出处，不在报告里堆条目。
     """
     f = run_dir / "work" / "source_scan.json"
     if not f.is_file():
-        return None
+        return [], 0
     try:
         d = json.loads(f.read_text(encoding="utf-8"))
     except Exception:
-        return None
-    cands = [h for h in (d.get("hits") or []) if h.get("rows")]
-    if not cands:
-        return None
+        return [], 0
+    hits = [h for h in (d.get("hits") or []) if h.get("rows")]
+    if not hits:
+        return [], 0
+    hits.sort(key=_score_hit, reverse=True)
 
-    def score(h: dict) -> tuple:
-        kind = 1 if h.get("kind") == "跨表逐位相等" else 0
-        n = max(1, h.get("n") or len(h.get("rows") or []))
-        return (kind, (h.get("eq") or 0) / n)
-
-    best = max(cands, key=score)
-    return {
-        "headers": best.get("headers") or ["#", "A", "B", "差值"],
-        "rows": best["rows"],
-        "hit_cells": best.get("hit_cells") or [],
-        "hit_cols": best.get("hit_cols") or [],
-        "caption": (f"{best.get('sheet')} 的 {best.get('column')} 列：{best.get('detail')}；"
-                    f"相等单元格已标红。来源 source_data/（{best.get('file')}）。"
-                    "整列数值完全搬移，通常不是笔误。"),
-    }
+    out: list[dict] = []
+    for h in hits[:cap]:
+        kind = h.get("kind") or "重复"
+        detail = h.get("detail") or ""
+        sheet, col = h.get("sheet") or "", h.get("column") or ""
+        tail = ("相等格标红，差值整列为 0——整列搬移通常不是笔误。"
+                if kind == "跨表逐位相等" else "两侧差值为常数，相等格已标红。")
+        out.append({
+            "headers": h.get("headers") or ["#", "A", "B", "差值"],
+            "rows": h["rows"],
+            "hit_cells": h.get("hit_cells") or [],
+            "hit_cols": h.get("hit_cols") or [],
+            "claim": f"{kind}：{sheet} 的 {col} 列，{detail}" if (sheet or col) else f"{kind}：{detail}",
+            "caption": f"来源 source_data/（{h.get('file')}）。{tail}",
+        })
+    return out, len(hits)
 
 
 def cap_of(s: dict) -> str:
@@ -267,7 +328,6 @@ def main() -> int:
     pairs = load_pairs(run_dir)
 
     n_pair = n_tab = 0
-    table_done = False
     for bucket in ("candidates", "manual_review", "findings"):
         for item in (led.get(bucket) or []):
             slot = str(item.get("slot") or "")
@@ -306,26 +366,54 @@ def main() -> int:
                             "说明它是单独抽出来看的，不是某对比较的产物——"
                             "此时分值无从复核，请按人工复查对待。"
                         )
-            # ② 数字类：做对照表
-            if slot.startswith("num.") or slot == "table.text_mismatch":
-                if item.get("table"):
-                    table_done = True
-                    continue
-                t = build_num_table(run_dir)
-                if t:
-                    item["table"] = t
-                    n_tab += 1
-                    table_done = True
+    tables, n_hits = build_data_tables(run_dir)
 
-    # 没有 num.* / table.* 条目时，源数据对照表独立成一节（不硬塞给某条图片候选）
-    if not table_done:
-        t = build_num_table(run_dir)
-        if t:
-            led["source_table"] = t
-            n_tab += 1
+    # ② 数值类 finding：把最硬的那张对照表挂上去（渲染器会在结论旁边直接摆表）
+    if tables:
+        for f in (led.get("findings") or []):
+            if not str(f.get("slot") or "").startswith(("num.", "table.")):
+                continue
+            if f.get("table"):
+                continue
+            f["table"] = tables[0]
+            tables = tables[1:]
+            break
+
+    # 数值类候选：没有图、本来就不该出现在「候选清单」里；把它们连同说明搬进数据疑点
+    cands = led.get("candidates") or []
+    numeric = [c for c in cands if str(c.get("slot") or "").startswith(("num.", "table."))]
+    if numeric:
+        led["candidates"] = [c for c in cands if c not in numeric]
+        # 第一条数值候选带上最硬的那张对照表；其余只留文字线索
+        if tables and not any(isinstance(c.get("table"), dict) for c in numeric):
+            numeric[0] = dict(numeric[0], **tables[0])
+            tables = tables[1:]
+        for c in numeric:
+            led.setdefault("data_tables", []).append(_from_candidate(c))
+
+    for t in tables:
+        led.setdefault("data_tables", []).append(t)
+
+    # 去重：同一批数（相同行数或相同文字）只留一条，顺便去掉没有表也没有说明的空卡
+    uniq, seen = [], set()
+    for t in (led.get("data_tables") or []):
+        rows = t.get("rows") or []
+        # 同一批数看「行数 + 第一行内容」，不看表头——表头各轮写法不一
+        key = ("r",) + _shape_key(rows) if rows else ("t", (t.get("claim") or "")[:40])
+        if key in seen or (not rows and not (t.get("claim") or "").strip()):
+            continue
+        seen.add(key)
+        uniq.append(t)
+    led["data_tables"] = uniq
+    n_tab = len(uniq)
+    if n_hits > n_tab:
+        led.setdefault("data_tables", []).append({
+            "claim": f"另有 {n_hits - n_tab} 条同类命中（同列重复 / 固定差值 / 固定比例）",
+            "note": "完整清单见 work/source_scan.json；报告只列最硬的几条。",
+        })
 
     Path(args.out).write_text(json.dumps(led, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"A/B 对照 {n_pair} 条 · 数据对照表 {n_tab} 条 · pairs 池 {len(pairs)} → {args.out}")
+    print(f"A/B 对照 {n_pair} 条 · 数据疑点对照 {n_tab} 条 · pairs 池 {len(pairs)} → {args.out}")
     return 0
 
 

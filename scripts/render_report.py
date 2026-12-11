@@ -511,11 +511,23 @@ def render_finding(f: dict, base: Path, embed: bool) -> str:
         f'<details class="sub"><summary>{esc(t)}</summary><div class="sub-body">{v}</div></details>'
         for t, v in probe_subs) or '<div class="sub-body">无附加实测数据。</div>'
 
+    # 数值类 finding 自带逐行对照：把它们直接摆在结论旁边，读者不必翻别处
+    tdata = f.get("table") if isinstance(f.get("table"), dict) else {}
+    tbl_html = ""
+    if _table_html(tdata):
+        cap = str(tdata.get("caption") or "").strip()
+        tbl_html = ('<div class="block"><div class="label">逐行对照（相等格标红）</div>'
+                    + _table_html(tdata)
+                    + (f'<div class="chapter-note">{esc(cap)}</div>' if cap else "")
+                    + "</div>")
+
     return f"""
 <article class="finding" id="{fid}">
   <h3><span class="fid">{fid} · {esc(f.get('evidence_level'))}</span>{esc(f.get('claim'))}{sev_badge(sev)}{flag_badge() if needs_flag(f) else ''}</h3>
 
   <div class="block"><div class="label">原始材料</div>{render_source(f, base, embed)}</div>
+
+  {tbl_html}
 
   <div class="block"><div class="label">使用的 skill</div>
     <p>{esc(skill.get('name'))} · <code>{esc(skill.get('tool'))}</code>
@@ -553,56 +565,220 @@ def render_sections(ledger: dict, base: Path, embed: bool) -> str:
     for key, title in DEFAULT_SECTIONS:
         items = [f for f in findings if section_key(str(f.get("slot", ""))) == key]
         note = (declared.get(key) or {}).get("empty_note")
+        # 数值类线索（源数据逐行一致）归这一节，不另开「证据对照」
+        extra = render_data_tables(ledger) if key == "data" else ""
         if items:
             body = "".join(render_finding(f, base, embed) for f in
                            sorted(items, key=lambda x: SEV_ORDER.get(x.get("severity"), 9)))
             note_html = f'<div class="chapter-note">{esc(note)}</div>' if note else ""
+        elif extra:
+            body = ""
+            note_html = ""
         else:
             body = ""
             note_html = (f'<div class="empty">{esc(note)}</div>' if note else
                          '<div class="empty">无。本分节未检出达到 L2 的疑点；'
                          '这不等于“已排除”，检查范围见页脚环境与能力声明。</div>')
-        out.append(f'<section class="chapter" id="sec-{key}"><h2>{esc(title)}</h2>{note_html}{body}</section>')
+        if extra:
+            note_html = ('<div class="chapter-note">下面每一条都附逐行数值：'
+                         '两侧并排、相等格标红，可自行核对，不必相信任何结论。</div>')
+        out.append(f'<section class="chapter" id="sec-{key}"><h2>{esc(title)}</h2>'
+                   f'{note_html}{body}{extra}</section>')
     return "\n".join(out)
 
 
-def render_manual(ledger: dict, base: Path, embed: bool) -> str:
-    """人工复查区：只放「工具真没能力」的项目。文字标签/图号伪引用/样本量抽录不进（低价值）。"""
-    items = [m for m in (ledger.get("manual_review") or []) if not _is_low_value_manual(m)]
+def _norm_manual(m: dict) -> dict:
+    """人工复查条目归一化：执行者常写 item / why / how，渲染器要 id / slot / reason / checklist。
+
+    字段名对不上时旧代码照样渲染卡片，结果是「标题空、理由空、清单空」的三张空卡
+    （2026-12-11 的 v1.7.0 实测）。这里只统一形状，不补内容——没写就是没写，
+    由调用方决定要不要显示。
+    """
+    if not isinstance(m, dict):
+        return {}
+    title = str(m.get("title") or m.get("item") or "").strip()
+    reason = str(m.get("reason") or m.get("why") or "").strip()
+    how = m["how"] if m.get("how") is not None else m.get("checklist")
+    if isinstance(how, str):
+        how = [how]
+    out = dict(m)
+    out["id"] = str(m.get("id") or "").strip()
+    out["title"] = title
+    out["slot"] = str(m.get("slot") or title).strip()
+    out["reason"] = reason
+    out["checklist"] = [str(x).strip() for x in (how or []) if str(x).strip()]
+    return out
+
+
+def _table_html(t: dict, cap: int = 30) -> str:
+    """逐行对照表：`hit_cells` 里的 "行:列" 标红；超过 cap 行只显示前 cap 行。"""
+    rows = (t or {}).get("rows") or []
+    if not rows:
+        return ""
+    heads = "".join(f"<th>{esc(c)}</th>" for c in (t.get("headers") or []))
+    hit = {str(x) for x in (t.get("hit_cells") or [])}
+    body = []
+    for ri, row in enumerate(rows[:cap]):
+        tds = []
+        for ci, cell in enumerate(row):
+            cls = ' class="hit"' if f"{ri}:{ci}" in hit else ""
+            tds.append(f"<td{cls}>{esc(cell)}</td>")
+        body.append("<tr>" + "".join(tds) + "</tr>")
+    more = (f'<div class="chapter-note">整表 {len(rows)} 行，这里显示前 {cap} 行。</div>'
+            if len(rows) > cap else "")
+    return (f'<table class="zoom"><thead><tr>{heads}</tr></thead>'
+            f'<tbody>{"".join(body)}</tbody></table>{more}')
+
+
+def render_data_tables(ledger: dict) -> str:
+    """数据疑点里的「逐行对照」卡：数值完全一致的那两列并排摆出来，相等格标红。
+
+    来源统一（都是通用形状，不针对某篇论文的某个图号）：
+      - `ledger["data_tables"][]`：`attach_evidence.py` 从 `work/source_scan.json` 生成
+      - `candidates[]` 里 `num.*` / `table.*` 且自带 `table` 的条目
+    没有表就不出这一节——不占版面，也不写「无」。
+    """
+    views: list[dict] = []
+    for t in (ledger.get("data_tables") or []):
+        if isinstance(t, dict):
+            views.append(t)
+    for c in (ledger.get("candidates") or []):
+        if not str(c.get("slot") or "").startswith(("num.", "table.")):
+            continue
+        if isinstance(c.get("table"), dict) and c["table"].get("rows"):
+            views.append(dict(c["table"], claim=c.get("claim") or c.get("note")))
+
+    cards: list[str] = []
+    seen: set = set()
+    for t in views:
+        if not t.get("rows"):
+            continue
+        key = (tuple(t.get("headers") or []), len(t["rows"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        claim = str(t.get("claim") or "").strip() or "源数据两列数值逐行一致"
+        note = str(t.get("note") or t.get("caption") or "").strip()
+        n = len(cards) + 1
+        cards.append(
+            f'<article class="data-fact" id="DT-{n}">'
+            f'<h3><span class="fid">DT-{n}</span>{esc(claim)}</h3>'
+            + (f'<div class="chapter-note">{esc(note)}</div>' if note else "")
+            + _table_html(t)
+            + "</article>")
+    return "".join(cards)
+
+
+ORIENT_CN = {"same": "同向", "mirror": "镜像翻转"}
+
+
+def _fig_label(s: dict) -> str:
+    """A/B 侧标签：图号 · 页 · 面板 · 坐标（有就写，缺就略）。"""
+    fig = str(s.get("figure") or "").strip()
+    m = re.match(r"^(ED)?Fig[_ ]?(\d+)$", fig)
+    if m:
+        fig = f"{'ED ' if m.group(1) else ''}Fig {m.group(2)}"
+    parts = [fig or "图号未定"]
+    if s.get("page"):
+        parts.append(f"p.{s['page']}")
+    if s.get("panel"):
+        parts.append(f"面板 {s['panel']}")
+    if s.get("box"):
+        parts.append(f"坐标 {s['box']}")
+    return " · ".join(parts)
+
+
+def render_evidence(ledger: dict, base: Path, embed: bool) -> str:
+    """证据对照：只放**图片**的 A/B 两处对号。
+
+    数值类对照表已经进「数据疑点」（`render_data_tables`）——同一批数字不该在两个地方出现。
+    判断只看 `pair` 与 slot 前缀，不看具体图号，任何论文同一套逻辑。
+    """
+    items = []
+    for bucket in ("findings", "candidates", "manual_review"):
+        for it in (ledger.get(bucket) or []):
+            if not it.get("pair"):
+                continue
+            if str(it.get("slot") or "").startswith(("num.", "table.")):
+                continue          # 数值类不在这里重复
+            items.append(it)
     if not items:
         return ""
     cards = []
-    for m in items:
-        figs = []
-        for im in (m.get("images") or []):
-            src = resolve_img(im.get("path") or "", base)
-            if not src:
-                continue
-            cap = im.get("caption")
-            figs.append(f'<figure class="annot"><img src="{img_tag(src, embed)}" '
-                        f'alt="{esc(cap or m.get("slot"))}" loading="lazy">'
-                        + (f'<figcaption>{esc(cap)}</figcaption>' if cap else "") + "</figure>")
-        tbl = ""
-        t = m.get("table") or {}
-        if t.get("rows"):
-            head = "".join(f"<th>{esc(c)}</th>" for c in (t.get("headers") or []))
-            body = "".join("<tr>" + "".join(f"<td>{esc(c)}</td>" for c in row) + "</tr>"
-                           for row in t["rows"])
-            tbl = (f'<table class="data"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
-                   + (f'<div class="chapter-note">{esc(t.get("caption"))}</div>' if t.get("caption") else ""))
-        checks = "".join(f"<li>{esc(x)}</li>" for x in (m.get("checklist") or []))
-        cards.append(f"""
-<article class="manual" id="{esc(m.get('id'))}">
-  <h3><span class="fid">{esc(m.get('id'))} · 人工复查</span> · {esc(m.get('slot'))}{flag_badge()}</h3>
-  <div class="block"><div class="label">为什么工具答不了</div><p>{esc(m.get('reason'))}</p></div>
-  {''.join(figs)}
-  {tbl}
-  <div class="block"><div class="label">你可以这样看（不需要工具）</div><ol class="checklist">{checks}</ol></div>
-</article>""")
-    return ('<section class="chapter" id="sec-manual"><h2>人工复查（本工具无能力，请自行判断）</h2>'
-            '<div class="chapter-note">以下项目本 skill 给不出定量证据。原图/原数据原样放在这里，'
-            '不做标注、不下结论——判断权归读者。这是"我们查不了"，不是"我们查过没问题"。</div>'
+    for it in items:
+        p = it["pair"]
+        a, b = p.get("a") or {}, p.get("b") or {}
+        sa, sb = resolve_img(a.get("path") or "", base), resolve_img(b.get("path") or "", base)
+        title = " · ".join(x for x in (str(it.get("id") or ""), str(it.get("slot") or "")) if x)
+        if not (sa and sb):
+            miss = "、".join([x for x, ok in (("A", sa), ("B", sb)) if not ok])
+            cards.append(f'<div class="evi"><div class="evi-head">'
+                         f'<span class="evi-title">{esc(title)}</span>'
+                         f'<span class="evi-metric">{esc(miss)} 侧图像未取到，无法并排复核</span>'
+                         f'</div></div>')
+            continue
+        m, aux = p.get("metric") or {}, p.get("aux") or {}
+        bits = []
+        if m.get("name"):
+            bits.append(f'{esc(m["name"])} <b>{esc(m.get("value"))}</b>'
+                        + (f' 阈值 {esc(m.get("threshold"))}' if m.get("threshold") else ""))
+        for k, lb in (("matches", "ORB 匹配"), ("kp_a", "kp_A"), ("kp_b", "kp_B")):
+            if aux.get(k) not in (None, ""):
+                bits.append(f"{lb} <b>{esc(aux[k])}</b>")
+        if aux.get("orient") not in (None, ""):
+            bits.append(f'方向 <b>{esc(ORIENT_CN.get(str(aux["orient"]), aux["orient"]))}</b>')
+        note = p.get("note") or ""
+        cards.append(
+            f'<div class="evi"><div class="evi-head"><span class="evi-title">{esc(title)}</span>'
+            f'<span class="evi-metric">A ↔ B · ' + (" · ".join(bits) or "无分值") + "</span></div>"
+            f'<div class="evi-grid">'
+            f'<figure class="evi-side a"><span class="side-tag">A</span>'
+            f'<img src="{img_tag(sa, embed)}" alt="{esc(_fig_label(a))}" loading="lazy">'
+            f"<figcaption>{esc(_fig_label(a))}</figcaption></figure>"
+            f'<figure class="evi-side b"><span class="side-tag">B</span>'
+            f'<img src="{img_tag(sb, embed)}" alt="{esc(_fig_label(b))}" loading="lazy">'
+            f"<figcaption>{esc(_fig_label(b))}</figcaption></figure>"
+            f"</div>"
+            + (f'<div class="evi-foot">{esc(note)}</div>' if note else "")
+            + "</div>")
+    return ('<section class="chapter" id="sec-evidence"><h2>证据对照（A / B 两处对号）</h2>'
+            f'<div class="chapter-note">本节只搬运本轮已算出的图片比对：{len(cards)} 组。'
+            '分值、方向、坐标来自工具原始输出，未做二次判断；'
+            '数值类的逐行对照在「数据疑点」里。</div>'
             + "".join(cards) + "</section>")
+
+
+def render_capability_gaps(ledger: dict) -> str:
+    """「工具做不到的事」：并进覆盖度，不再单开「人工复查」节。
+
+    为什么改：一个独立的「人工复查」章节会被读成「这里有疑点」，
+    而其中大多数只是能力缺口（条带级、拼接检测）。任何疑点本来都要人看，
+    单列一节只会制造噪声。这里保留一句话交代边界，默认收起。
+
+    条目写法各轮不一（item/why/how 或 id/slot/reason/checklist），先归一化；
+    既没有理由也没有看法的空条目直接不显示。
+    """
+    items = []
+    for raw in (ledger.get("manual_review") or []):
+        m = _norm_manual(raw)
+        if not (m.get("reason") or m.get("checklist")):
+            continue
+        if _is_low_value_manual(m):
+            continue
+        items.append(m)
+    if not items:
+        return ""
+    lis = []
+    for m in items:
+        head = m.get("title") or m.get("slot") or "未命名"
+        why = m.get("reason") or ""
+        how = "；".join(m.get("checklist") or [])
+        lis.append(f"<li><b>{esc(head)}</b>：{esc(why)}"
+                   + (f"<br><span class='gap-how'>怎么补：{esc(how)}</span>" if how else "")
+                   + "</li>")
+    return (f'<details class="fold gap"><summary>工具做不到的 {len(items)} 项'
+            '（不是“查过没问题”，是“查不了”）</summary>'
+            f'<ul class="gaplist">{"".join(lis)}</ul></details>')
 
 
 def _panel_short(cap: str) -> str:
@@ -705,13 +881,25 @@ def _is_slice_noise(c: dict, tol: int = 16) -> bool:
 def _is_low_value_candidate(c: dict, min_matches: int = 30) -> bool:
     """低价值候选：文字/图例/坐标轴字形、同图切片、几乎无特征、匹配数没到判定线。
 
-    这些不是「图像内容复用」，列出来只会把真线索埋掉（2026-12-10 实测 388 条里 388 条全是此类）。
+    判断顺序按「可信度」排：结构化字段 > 分值 > 中文关键词。
+    只靠关键词会在执行者换个说法（"图例区" / 英文）时误杀真线索；
+    反过来，分值已过线的条目也不再因为 note 里出现"同图"字样就被折掉。
     """
-    note = c.get("note") or ""
-    if any(w in note for w in ("文字标签", "坐标轴", "图例", "同父图", "同图", "几乎认不出特征")):
+    if c.get("noise") is True:
         return True
-    m = re.search(r"matches=(\d+)", note)
-    return bool(m and int(m.group(1)) < min_matches)
+    if str(c.get("evidence_level") or "").upper() in {"NOISE", "L0"}:
+        return True
+
+    n = c.get("matches")
+    if n is None:
+        m = re.search(r"matches=(\d+)", c.get("note") or "")
+        n = int(m.group(1)) if m else None
+    if n is not None:
+        return int(n) < min_matches
+
+    return any(w in (c.get("note") or "")
+               for w in ("文字标签", "坐标轴", "图例", "同父图", "同图切片",
+                         "几乎认不出特征", "资产缺失", "无可用图"))
 
 
 def _is_low_value_manual(m: dict) -> bool:
@@ -731,7 +919,14 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
     cs = ledger.get("candidates", []) or []
     if not cs:
         return ""
-    shown = [c for c in cs if not _is_low_value_candidate(c)]
+    shown = []
+    for c in cs:
+        if _is_low_value_candidate(c):
+            continue
+        # 一张图都取不到 = 读者无法复核，默认不构成线索（数值类的另有「数据疑点」一处）
+        if not any(resolve_img(im.get("path") or "", base) for im in (c.get("images") or [])):
+            continue
+        shown.append(c)
     if not shown:
         return ('<section class="chapter" id="sec-candidates"><h2>候选清单（不构成疑点）</h2>'
                 '<div class="empty">本次未发现达到标准的图片疑点：没有跨图复用或 PS 痕迹。'
@@ -751,19 +946,19 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
             side = im.get("side") or ("a" if i == 0 else "b")
             tid = f"t-{cid}-{side}"
             cap = im.get("caption") or src.name
+            # caption 可能已写成「A · ED Fig 2 · p.15」，别再叠一个 A
+            short = re.sub(r"^[AB]\s*[·:：]\s*", "", cap)
             thumbs.append(
                 f'<div class="thumb-cell">'
                 f'<button type="button" class="thumb" data-cand="{esc(cid)}" '
                 f'data-side="{esc(side)}" title="点开看图：{esc(cap)}">'
                 f'<img id="{esc(tid)}" src="{img_tag(src, embed)}" '
                 f'alt="{esc(cap)}" loading="lazy"></button>'
-                f'<span class="chip">{esc(side.upper())} · {esc(_panel_short(cap))}</span></div>')
+                f'<span class="chip">{esc(side.upper())} · {esc(_panel_short(short))}</span></div>')
             payload.append({"key": tid, "caption": cap,
                             "note": "重裁（非比对原件）" if im.get("recovered") else ""})
         if not thumbs:
-            thumbs.append('<span class="no-img">无可用图（资产缺失）</span>')
-            if c.get("images_note"):
-                thumbs.append(f'<span class="no-img-why">{esc(c["images_note"])}</span>')
+            continue          # 双保险：解析失败就不出这一行
         th = "".join(thumbs)
         fig = str(loc.get("figure") or "")
         data[cid] = {
@@ -785,6 +980,9 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
     body = (f'<table class="cand"><thead><tr><th>编号</th><th>slot</th><th>位置（可点开看图）</th>'
             f'<th>说明</th><th>来源</th></tr></thead><tbody>{"".join(rows)}</tbody></table>')
     return (f'<section class="chapter" id="sec-candidates"><h2>候选清单（不构成疑点）</h2>'
+            # 默认收起：候选动辄几十条，展开会把报告拉长到读不完
+            f'<details class="fold"><summary>{len(shown)} 条候选线索'
+            f'（未达疑点标准，点击展开）</summary>'
             f'<div class="chapter-note">这些是未达 L2 的线索：只有定位、没有分值，'
             f'或来自前置筛查 / 人工清单。按规则不得写成“疑点”。'
             f'<strong>点缩略图可直接看工具比对过的那张图</strong>（跨图对并排 A/B）。</div>'
@@ -792,7 +990,7 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
             # cand-data 必须先于弹窗脚本：脚本里要读它，顺序反了就永远拿到空对象
             f'<script type="application/json" id="cand-data">{js}</script>'
             f'{_cand_dialog()}'
-            f'</section>')
+            f'</details></section>')
 
 
 def _cand_dialog() -> str:
@@ -910,7 +1108,8 @@ def render_chart(findings: list[dict]) -> str:
             f'候选清单不计入。</div></section>')
 
 
-def render_toc(ledger: dict) -> str:
+def render_toc(ledger: dict, base: Path | None = None) -> str:
+    """目录：条目数必须和正文实际显示的一致，否则读者按目录找会落空。"""
     lis = []
     if ledger.get("counts") or ledger.get("slot_status"):
         lis.append('<li><a href="#sec-coverage">本次覆盖度</a></li>')
@@ -922,15 +1121,21 @@ def render_toc(ledger: dict) -> str:
             f'{esc((f.get("claim") or "")[:36])}…</a>'
             + ('<span class="sev">存疑</span>' if needs_flag(f) else "") + "</li>"
             for f in sorted(items, key=lambda x: SEV_ORDER.get(x.get("severity"), 9)))
+        n_extra = 0
+        if key == "data" and not items and (ledger.get("data_tables") or []):
+            n_extra = len([t for t in ledger["data_tables"] if t.get("rows") or t.get("claim")])
         lis.append(f'<li><a href="#sec-{key}">{esc(title)}</a>'
-                   f'<span class="sev">（{len(items)}）</span>'
+                   f'<span class="sev">（{len(items) + n_extra}）</span>'
                    + (f'<ul class="toc-sub">{sub}</ul>' if sub else "") + "</li>")
     if ledger.get("manual_review"):
-        lis.append(f'<li><a href="#sec-manual">人工复查（本工具无能力）</a>'
-                   f'<span class="sev">（{len(ledger["manual_review"])}）</span></li>')
-    if ledger.get("candidates"):
+        pass  # 能力缺口并进覆盖度，目录不再单列
+    cands = [c for c in (ledger.get("candidates") or []) if not _is_low_value_candidate(c)]
+    if base is not None:
+        cands = [c for c in cands
+                 if any(resolve_img(im.get("path") or "", base) for im in (c.get("images") or []))]
+    if cands:
         lis.append(f'<li><a href="#sec-candidates">候选清单（不构成疑点）</a>'
-                   f'<span class="sev">（{len(ledger["candidates"])}）</span></li>')
+                   f'<span class="sev">（{len(cands)}）</span></li>')
     return "\n".join(lis)
 
 
@@ -1047,8 +1252,9 @@ def render_coverage(ledger: dict) -> str:
         warn = ('<div class="cov-warn">本次 0 条达到 L2 的疑点。四个分节里的“无”只表示'
                 '本工具在本篇上未产出可交付证据，<strong>不等于“已排除”</strong>；'
                 '未执行的能力见下表，判断权归读者。</div>')
+    gaps = render_capability_gaps(ledger)
     return ('<section class="coverage" id="sec-coverage"><h2>本次覆盖度</h2>'
-            f'<div class="chapter-note">{esc(summary)}</div>{warn}{table}</section>')
+            f'<div class="chapter-note">{esc(summary)}</div>{warn}{table}{gaps}</section>')
 
 
 def coverage_brief(ledger: dict) -> str:
@@ -1200,9 +1406,10 @@ def build_html(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> st
         "{{BANNERS}}": render_banners(ledger),
         "{{COVERAGE}}": render_coverage(ledger),
         "{{LOGIC_CHAIN}}": render_logic_chain(ledger),
-        "{{TOC}}": render_toc(ledger),
+        "{{TOC}}": render_toc(ledger, base),
         "{{SECTIONS}}": render_sections(ledger, base, embed),
-        "{{MANUAL}}": render_manual(ledger, base, embed),
+        "{{MANUAL}}": "",
+        "{{EVIDENCE}}": render_evidence(ledger, base, embed),
         "{{CANDIDATES}}": render_candidates(ledger, base, embed, slice_tol),
         "{{SUMMARY}}": render_chart(fs),
         "{{FOOTER}}": footer,
