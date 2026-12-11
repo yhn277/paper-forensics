@@ -75,6 +75,21 @@ def load_columns(path: Path) -> dict[str, dict[str, list[float]]]:
     return out
 
 
+def _rows_payload(s1: str, s2: str, col: str, v1: list[float], v2: list[float],
+                  n: int, cap: int = 30) -> dict:
+    """给报告用的逐行对照：序号 / 两侧值 / 差值，相等格标出来。只取前 cap 行。"""
+    m = min(n, cap)
+    rows, hit = [], []
+    for k in range(m):
+        d = v1[k] - v2[k]
+        eq = abs(d) < EQ_TOL
+        rows.append([str(k + 1), f"{v1[k]:.9g}", f"{v2[k]:.9g}", "0" if eq else f"{d:.3g}"])
+        if eq:
+            hit += [f"{k}:1", f"{k}:2"]
+    return {"headers": ["#", f"{s1} · {col}", f"{s2} · {col}", "差值"],
+            "rows": rows, "hit_cells": hit, "hit_cols": []}
+
+
 def scan_file(path: Path) -> list[dict]:
     data = load_columns(path)
     hits: list[dict] = []
@@ -104,12 +119,14 @@ def scan_file(path: Path) -> list[dict]:
             if eq >= EQ_RATIO * n:
                 hits.append({"kind": "跨表逐位相等", "file": path.name, "sheet": f"{s1} ↔ {s2}",
                              "column": n1, "n": n, "eq": eq,
-                             "detail": f"{eq}/{n} 个值逐位完全相同"})
+                             "detail": f"{eq}/{n} 个值逐位完全相同",
+                             **_rows_payload(s1, s2, n1, v1, v2, n)})
                 continue
             diffs = [round(v1[k] - v2[k], 9) for k in range(n)]
             if len(set(diffs)) <= 2:
                 hits.append({"kind": "跨表固定差值", "file": path.name, "sheet": f"{s1} ↔ {s2}",
-                             "column": n1, "n": n, "detail": f"差值恒为 {sorted(set(diffs))[:3]}"})
+                             "column": n1, "n": n, "detail": f"差值恒为 {sorted(set(diffs))[:3]}",
+                             **_rows_payload(s1, s2, n1, v1, v2, n)})
                 continue
             if n >= RATIO_MIN_N and all(abs(v2[k]) > 1e-12 for k in range(n)):
                 ratios = [round(v1[k] / v2[k], 6) for k in range(n)]

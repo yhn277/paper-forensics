@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.6.0
+version: 1.7.0
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给一篇已发表论文做发表后质疑：按 15 个检测 slot 调度取证脚本，产出带定量证据的单文件 HTML 报告。三种模式：单点质疑 / 全文体检 / 应诉自证。只调度不执行。"
@@ -109,6 +109,7 @@ quick / defense 不自动装环境。
 | `scripts/fetch_source_data.py` | 从 DOI/期刊页抓 Source Data（xlsx/zip）到 `source_data/`；Nature/Springer 的源数据就挂在期刊页上，不要直接判「无 XLSX」 | 数字轨开跑前 |
 | `scripts/source_data_scan.py` | 源数据重复检测（`num.duplicate` 的降级版）：同列重复 / 跨表逐位相等 / 固定差值 / 固定比例 | 拿到 xlsx 后 |
 | `scripts/backfill_candidate_images.py` | 从 `location.panel` 回填 `candidates[].images[]`，候选行才能点开看图（缺失时按坐标重裁） | 出报告前，候选清单要显示图时 |
+| `scripts/attach_evidence.py` | 给图片候选补 `pair`（A/B 两侧 + 图号/页/面板/坐标 + 分值 + 方向），给数字候选补 `table`（逐行对照，相等格标红）。**只搬运 work/ 里已算出的结果，不重跑工具** | 出报告前必跑；否则报告只有单图、对不上号 |
 | `references/gates.md` | 四条门禁的可执行判定 | 跑 image.* 前 |
 | `references/evidence-grading.md` | L0–L3 / 疑似与确认 / defense 三段 | 写 finding 前 |
 | `references/gaps.md` | 三处硬缺口的人工清单与话术边界 | 遇到条带/拼接/流式时 |
@@ -128,6 +129,27 @@ python scripts/render_report.py --ledger <run_dir>/ledger.json --out-dir <run_di
 
 - 先校验 schema 必填、再 lint、后渲染：缺 `findings` / `candidates` 等必填键，或 11 条 lint 有 FAIL → **不写文件**，退出码 2。检查见 `redlines.md` B/D 两节。
 - 产出 `report-full.html` + `report-lite.html`（单文件、无外链、可离线、可打印）。
+
+### 7.1 证据对照（2026-12-11 新增，必做）
+
+只出一张图、只写一句"24/24 逐位相等"是不够的：读者知道有问题，**看不出哪个对哪个**。
+所以渲染完必须再走两步，把 A/B 两处并排放进报告：
+
+```bash
+python scripts/attach_evidence.py --ledger <run>/ledger.json --run-dir <run> \
+       --out <run>/ledger.evidence.json      # 只搬运已算出的配对与分值
+python scripts/render_report.py --ledger <run>/ledger.evidence.json --out-dir <run>
+python scripts/enrich_report.py   --html <run>/report-full.html \
+       --ledger <run>/ledger.evidence.json   # 注入「证据对照」一节
+```
+
+- `attach_evidence.py` **不重跑工具、不改判定**：数据来自 `work/orb_batch.json`、
+  `dhash_parsed.json`、`g1c-filtered.json`、`fig1c_vs_1f.json`。
+- 每侧必须带 **图号 + 页码 + 面板号 + 像素坐标**，只写图号仍要在原图里找半天。
+- 找不到配对时写 `pair_missing` 明说"无配对记录、分值无从复核"，
+  **不许拿单图冒充对照**——那比不放图更坏。
+- `image.channel_mislabel` 单图即可判，不强行配对。
+- 数值对照表禁止做成截图：数字要能选中、能复制、能自己核对。
 - **人工复查区**：工具没能力的项目（条带级/拼接/流式/图号存在性）不写结论，把原图、原数据、
   "你可以这样看"三步清单摆进报告，判断权交读者（`ledger.manual_review[]`）。
 - **存疑标签**：`kp<150`、`kp_status=NO-DISCRIMINATIVE-POWER`、或 `human_judgement_required`

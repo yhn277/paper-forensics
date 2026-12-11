@@ -221,3 +221,70 @@ runs/<run_id>/
 ```
 
 `run_id` 格式：`YYYYMMDD-HHMM_<paper-slug>`（例 `20261205-2210_oscerk1`）。
+
+---
+
+## 七、证据对照块（A/B 并排 + 表格标红）
+
+> 2026-12-11 新增。起因：报告里出现"图片疑似复用"，但只放了一张图、只写一句
+> "24/24 逐位相等"，读者知道有问题却对不上号——**知道有重合，看不出哪个对哪个**。
+> 分值再精确也没用：对不上号，就无法自己复核。
+
+### 7.1 什么时候必须出对照块
+
+| slot | 必须 A/B 并排？ | 理由 |
+|---|---|---|
+| `image.duplicate` / `image.geometric` / `image.local_region` / `image.wb_band` | **是** | 天生是"两处相比"，缺一侧等于没给证据 |
+| `image.channel_mislabel` | 否（单图即可） | G/B 比值本身就能定性 |
+| `image.splice` | 否 | 无算法，只能人工看 |
+| `num.*` / `table.text_mismatch` 且有重复值 | **是，出逐行对照表** | 只说"相等"看不出是哪些格；整列搬移必须逐行可见 |
+
+**找不到配对时不许沉默**：写 `pair_missing`，明确说"该面板无配对记录，分值无从复核"。
+拿单图冒充"对照"，比不放图更坏。
+
+### 7.2 `pair` 结构（渲染依据）
+
+```json
+"pair": {
+  "a": {"path": "panels/EDFig2_p15/EDFig2_p15_panel_026_y1586-1840_x377-631.png",
+        "figure": "EDFig2", "page": 15, "panel": "026", "box": "y1586-1840 x377-631"},
+  "b": {"path": "panels/EDFig12_p34/EDFig12_p34_panel_011_....png",
+        "figure": "EDFig12", "page": 34, "panel": "011", "box": "y1172-1499 x329-421"},
+  "metric": {"name": "ORB 匹配", "value": 31, "threshold": ">=30 判变换后复用"},
+  "aux": {"orient": "same"},
+  "pick": {"cross_figure": true, "from": "orb_batch", "n_candidates": 37},
+  "note": "跨图对照：两侧来自不同大图，非同源切片——这类最值得看。"
+}
+```
+
+渲染出的标题固定为：`A ↔ B 对照` + 分值 + 方向；每侧 `figcaption` 写
+`图号 · p.页 · 面板 N · 坐标 …`。**这四样缺一不可**——只写图号，读者仍要在原图里找半天。
+
+### 7.3 表格标红
+
+`table.hit_cells` 用 `"行:列"`（0-based）；命中格加 `class="hit"`（浅红底 + 加粗）。
+caption 必须写清：两侧各多少个值、多少个相等、来源文件与列名。
+**禁止把对照组渲染成截图**——数字要能选中、能复制、能自己拉去核对。
+
+### 7.4 跨图条目不许被"低价值"折叠掉
+
+`_is_low_value_candidate()` 会按 note 里的关键词（同图 / 同父图 / 文字标签…）折叠候选。
+但**跨图配对且分值过线**的必须保留：
+
+```python
+if pick["cross_figure"] and metric.value >= threshold:  return False   # 不折叠
+```
+
+原因：这类条目的 note 里常带着"同图"字样，描述的只是 A 侧自身的来源，
+配对对象其实来自另一张大图。按关键词折掉，就会把真复用埋了。
+
+### 7.5 生成方式
+
+```bash
+python scripts/attach_evidence.py --ledger <run>/ledger.json --run-dir <run> \
+       --out <run>/ledger.evidence.json
+python scripts/render_report.py --ledger <run>/ledger.evidence.json --out-dir <run>
+```
+
+`attach_evidence.py` **只搬运已算出的结果**（orb_batch / dhash_parsed / g1c-filtered /
+fig1c_vs_1f），不重跑工具、不改判定、不新增结论。
