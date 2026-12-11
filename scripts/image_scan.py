@@ -400,8 +400,14 @@ def main() -> int:
           f"→ {out.as_posix()}")
 
     if args.write_ledger:
-        n = merge_ledger(run / "ledger.json", recs)
-        print(f"已并进 ledger.json：新增 {n} 条候选（IS-xxx）")
+        lp = run / "ledger.json"
+        if not lp.is_file():
+            # 扫描本身是成功的，缺的只是落点；不要因为这一步让整轮记成"跑失败"
+            print(f"未找到 {lp.as_posix()}：先写 ledger.json 再跑 --write-ledger。"
+                  f"本轮命中已存在 {out.as_posix()}，可稍后用同一条命令补并。")
+        else:
+            n = merge_ledger(lp, recs)
+            print(f"已并进 ledger.json：新增 {n} 条候选（IS-xxx）")
     return 0
 
 

@@ -333,6 +333,8 @@ def main() -> int:
             slot = str(item.get("slot") or "")
             # ① 图片类：找 A/B
             if slot.startswith("image."):
+                if item.get("pair"):
+                    continue      # 已有 A/B（如 image_scan 的包含命中）→ 不覆盖，避免换成另一对
                 needle = ""
                 for im in (item.get("images") or []):
                     if im.get("path"):
