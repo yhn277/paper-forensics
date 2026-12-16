@@ -105,7 +105,7 @@ def collect(run_dir: Path, min_side: int) -> list[dict]:
             m = PANEL_RE.match(p.name)
             items.append({
                 "path": p.relative_to(run_dir).as_posix(),
-                "figure": p.parent.name if p.parent != root else p.stem,
+                "figure": m["fig"] if m else (p.parent.name if p.parent != root else p.stem),
                 "page": int(m.group("page")) if m else None,
                 "panel": m.group("panel") if m else None,
                 "box": (m.group("box").replace("_", " ") if m else None),
@@ -149,6 +149,8 @@ def _ncc_map(big: np.ndarray, tmpl: np.ndarray) -> tuple[float, int, int]:
     if th >= bh or tw >= bw:
         return -1.0, 0, 0
     fh, fw = bh + 1, bw + 1
+    # Keep FFT and centering in double precision, including the template.
+    tmpl = tmpl.astype(np.float64)
     t = tmpl - tmpl.mean()
     tn = float(np.sqrt((t * t).sum()))
     if tn == 0:
@@ -158,6 +160,8 @@ def _ncc_map(big: np.ndarray, tmpl: np.ndarray) -> tuple[float, int, int]:
     # 相关系数能算出 5.4 这种不可能的数值。NCC 对整体线性变换不变，归一化不改变结果。
     B = big.astype(np.float64)
     bs = float(B.std())
+    if bs == 0:
+        return -1.0, 0, 0
     if bs > 0:
         B = (B - B.mean()) / bs
     ones = np.ones((th, tw), dtype=np.float64)
@@ -171,7 +175,7 @@ def _ncc_map(big: np.ndarray, tmpl: np.ndarray) -> tuple[float, int, int]:
     ss_b = np.maximum(sum_b2 - n * mean_b * mean_b, 0.0)
     denom = np.sqrt(ss_b) * tn
     with np.errstate(invalid="ignore", divide="ignore"):
-        r = np.where(denom > 1e-6, corr / denom, -1.0)
+        r = np.where((ss_b >= n * (STD_MIN / bs)**2) & (denom > 1e-6), corr / denom, -1.0)
     r = np.clip(np.nan_to_num(r, nan=-1.0, posinf=-1.0, neginf=-1.0), -1.0, 1.0)
     y, x = np.unravel_index(int(np.argmax(r)), r.shape)
     return float(r[y, x]), int(x), int(y)
@@ -184,14 +188,14 @@ def _conv(a: np.ndarray, k: np.ndarray, fh: int, fw: int) -> np.ndarray:
     ah, aw = a.shape
     H, W = ah + th - 1, aw + tw - 1
     Hf, Wf = 1 << (H - 1).bit_length(), 1 << (W - 1).bit_length()
-    fa = rfft2(a, (Hf, Wf))
-    fk = rfft2(k, (Hf, Wf))
-    full = irfft2(fa * fk, (Hf, Wf))
+    fa = rfft2(a, (Hf, Wf), axes=(0, 1))
+    fk = rfft2(k, (Hf, Wf), axes=(0, 1))
+    full = irfft2(fa * fk, (Hf, Wf), axes=(0, 1))
     out = full[th - 1:ah, tw - 1:aw]
     return out[:fh, :fw]
 
 
-def contain_hits(items: list[dict], pairs: list[tuple[int, int]], thr: float) -> list[dict]:
+def contain_hits(items: list[dict], pairs: list[tuple[int, int]], thr: float, stats=None) -> list[dict]:
     """小块 ≈ 大块的一部分：按面积比排序，最多做 MAX_CONTAIN 次。"""
     out = []
     done = 0
@@ -232,6 +236,8 @@ def contain_hits(items: list[dict], pairs: list[tuple[int, int]], thr: float) ->
                 # 坐标换回原始像素
                 best = (r, int(x / k) if k else x, int(y / k) if k else y,
                         round(w / k / max(1.0, float(S.shape[1])), 3))
+        if best[0] > -1 and stats is not None:
+            stats["contain_tested"] += 1
         done += 1
         if best[0] >= thr:
             out.append({"kind": "contain", "i": big_i, "j": small_i,
@@ -261,13 +267,20 @@ def merge_ledger(ledger_path: Path, recs: list[dict]) -> int:
     """把扫描命中并进 ledger.candidates（不动 findings，不写严重度结论）。"""
     led = json.loads(ledger_path.read_text(encoding="utf-8"))
     cands = led.setdefault("candidates", [])
-    have = {(c.get("images") or [{}])[0].get("path") for c in cands}
-    n = 0
+    have = {tuple(sorted(i["path"] for i in c["images"]))
+            for c in cands if c.get("source") == "image_scan" and len(c.get("images", [])) == 2}
+    used = {c.get("id") for c in cands}
+    n = serial = 0
     for r in recs:
-        if r["a"]["path"] in have:
+        key = tuple(sorted((r["a"]["path"], r["b"]["path"])))
+        if key in have:
             continue
+        have.add(key)
         n += 1
-        cid = f"IS-{n:03d}"
+        serial += 1
+        while f"IS-{serial:03d}" in used:
+            serial += 1
+        cid = f"IS-{serial:03d}"
         cands.append({
             "id": cid,
             "slot": "image.duplicate",
@@ -350,7 +363,7 @@ def _selftest() -> int:
 def main() -> int:
     global _RUN
     ap = argparse.ArgumentParser(description="跨图同源块扫描（整块 + 包含）")
-    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--run-dir", required=False)
     ap.add_argument("--out", default=None)
     ap.add_argument("--min-side", type=int, default=32)
     ap.add_argument("--ncc-whole", type=float, default=NCC_WHOLE)
@@ -364,6 +377,8 @@ def main() -> int:
     if args.selftest:
         return _selftest()
 
+    if not args.run_dir:
+        ap.error("--run-dir required for scans")
     run = Path(args.run_dir).resolve()
     _RUN = run
     items = collect(run, args.min_side)
@@ -387,14 +402,22 @@ def main() -> int:
                 break
     # 同一对可能出现两次（整块命中 + 面积排序），去重后再做包含搜索
     cand_pairs = list(dict.fromkeys(tuple(sorted(p)) for p in cand_pairs))
-    contain = contain_hits(items, cand_pairs, args.ncc_contain)
+    from collections import Counter
+    groups = Counter(i["figure"] for i in items)
+    pairs = (len(items)**2 - sum(v*v for v in groups.values())) // 2
+    if not pairs:
+        print("没有跨组配对")
+        return 3
+    stats = dict(n_pairs=pairs, contain_queued=len(cand_pairs), contain_tested=0,
+                 whole_threshold=args.ncc_whole, contain_threshold=args.ncc_contain)
+    contain = contain_hits(items, cand_pairs, args.ncc_contain, stats)
 
     hits = sorted(whole + contain, key=lambda h: -h["ncc"])
     recs = to_records(items, hits, args.cap)
 
     out = Path(args.out) if args.out else (run / "work" / "image_scan.json")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"n_panels": len(items), "hits": recs},
+    out.write_text(json.dumps({"n_panels": len(items), **stats, "total_hits": len(hits), "omitted": len(hits)-len(recs), "hits": recs},
                               ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"扫描 {len(items)} 块 · 整块命中 {len(whole)} · 包含命中 {len(contain)} "
           f"→ {out.as_posix()}")
@@ -417,3 +440,4 @@ if __name__ == "__main__":
     except Exception:
         pass
     raise SystemExit(main())
+

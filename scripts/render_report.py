@@ -307,6 +307,12 @@ def lint(ledger: dict, html_text: str | None = None) -> dict:
     if ss:
         if isinstance(planned, int) and len(ss) != planned:
             cov_bad.append(f"slot_status 条数 {len(ss)} != slots_planned {planned}")
+        names = [str(it.get("slot") or "").strip() for it in ss if isinstance(it, dict)]
+        if not all(names) or len(set(names)) != len(names):
+            cov_bad.append("slot 为空或重复")
+        actual = sum(isinstance(it, dict) and it.get("status") == "RUN" for it in ss)
+        if run_n != actual or skip_n != len(ss)-actual:
+            cov_bad.append(f"逐项 RUN={actual}，与 counts 不符")
         for item in ss:
             if not isinstance(item, dict):
                 cov_bad.append("slot_status 条目不是对象")

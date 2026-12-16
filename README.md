@@ -1,6 +1,38 @@
 # paper-forensics
 
-**论文打假取证总则** · v1.8.3
+**论文打假取证总则** · v1.9.1
+
+## v1.9.1 · COP1 实测修订
+
+保留三种调度模式和独立 PDF 初筛。使用标准模式前，先运行下方依赖预检。新版本继续调用原始上游脚本，压缩包不含外部技能、论文数据、本机环境或个人路径配置。
+
+- 图号核查保留原始输入与规范化副本的两轮结果。通过原文警告定位需要人工检查的区间。
+- dHash 和 G1.c 可直接生成下一步的输入。ORB 分别统计实际送检、缺失和两侧特征点合格的数量。断点记录绑定脚本、参数和目标图片内容。
+- 自动配对优先使用明确指定的两侧文件，拒绝从多个候选中猜测。证据区只渲染一次。
+- 查看 [升级说明和命令](docs/RELEASE-1.9.1.md)。完整模式的外部数据和网络需求不变。
+
+## 安装与预检
+
+标准模式继续调度五个外部技能。先运行以下命令查看依赖与每条路线的缺项。计划包括 15 个核查项和 1 个候选预筛项，模式会改变计划范围。退出码 2 表示全局阻塞，退出码 0 仍需逐项查看 missing 和输入条件。
+
+```bash
+python scripts/fetch_deps.py
+python scripts/plan_routes.py --mode full --out plan.json
+```
+
+独立 PDF 初筛可在标准环境缺失时使用。输出目录必须尚不存在。报告以 PDF 页分组，仅记录图号、裁图与相似性线索。中文路径可用。替换文件名后运行以下命令。
+
+```bash
+python -m pip install -r requirements-screen.txt
+python scripts/pdf_screen.py "paper.pdf" "run-screen"
+python scripts/run_tool.py guard-domain --panels run-screen/panels --out run-screen/domain.json
+python scripts/image_scan.py --selftest
+python scripts/test_regression.py
+```
+
+打开 run-screen/screen.html，检查 screen.json 和 work/image_scan.json。domain.json 仅记录通道工具适用性。无文字层的页面须人工查阅。包含搜索新增窗口标准差下限 5，低对比度目标可能漏检。路由预检解析当前 routing.yaml 的单行列表，修改格式时同步更新测试。
+
+## 历史版本
 
 > v1.8.3（2026-12-11）：**页内图片改成缩略图**——证据对照固定 220px 高、候选缩略图长边 360px，
 > 一律重编码为 JPEG；要原始像素就点图打开本地原文件（报告里不再塞原图）。
@@ -216,7 +248,7 @@ paper-forensics/
 │   ├── run_tool.py              stdout 解析 / 稳定退出码 / G1.c·G1.d / ORB 分块续跑
 │   └── render_report.py         ledger → 单文件 HTML（schema 校验 + 11 条 lint）
 ├── references/
-│   ├── routing.yaml             15 条 route + 三模式流水线 + guardrails / page_mapping / ledger_contract
+│   ├── routing.yaml             16 条 route + 三模式流水线 + guardrails / page_mapping / ledger_contract
 │   ├── paths.yaml               逻辑名 → 真路径（每条实测）
 │   ├── gates.md                 五条硬门禁（G1 四道 + G5 调用级）的可执行判定
 │   ├── evidence-grading.md      L0–L3 / 疑似与确认 / defense 三段

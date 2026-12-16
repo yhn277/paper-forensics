@@ -190,15 +190,23 @@ def main() -> int:
     hp, lp = Path(args.html).resolve(), Path(args.ledger).resolve()
     led = json.loads(lp.read_text(encoding="utf-8"))
     base = lp.parent
+    original = hp.read_text(encoding="utf-8")
+    doc = re.sub(re.escape(MARK_BEGIN) + r".*?" + re.escape(MARK_END), "", original, flags=re.S)
+    if re.search(r"""<section\b[^>]*\bid=["']sec-evidence["']""", doc):
+        if doc != original:
+            hp.write_text(doc, encoding="utf-8")
+        print("已保留渲染器自带的证据对照。账本变更请重新渲染。")
+        return 0
     sec = build_section(led, base)
     if not sec:
+        if doc != original:
+            hp.write_text(doc, encoding="utf-8")
         print("ledger 里没有 pair/table，未改动 HTML。")
         return 0
 
-    doc = hp.read_text(encoding="utf-8")
-    # 幂等：先拆掉旧块
-    doc = re.sub(re.escape(MARK_BEGIN) + r".*?" + re.escape(MARK_END), "", doc, flags=re.S)
     block = MARK_BEGIN + CSS + sec + MARK_END
+    if block in original and original.count(MARK_BEGIN) == 1:
+        return 0
 
     anchor = '<section class="chapter" id="sec-candidates"'
     if anchor in doc:

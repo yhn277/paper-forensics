@@ -10,8 +10,8 @@
   2. `table`：数字类重复的逐行对照（相等格标红）
 
 数据来源全部是 work/ 下已有产物，不重跑工具：
-  - work/orb_batch.json      → flagged[]  : a, b, matches, orient, flag
-  - work/dhash_parsed.json   → pairs[]    : a, b, dhash, ahash, flag
+  - work/orb_batch.json      → eligible_flagged[]  : a, b, matches, orient, flag
+  - work/kp.json             → 旧批次的特征点记录
   - work/g1c-filtered.json   → keep[]     : a, b（带 panels/ 前缀）
   - work/source_scan.json    → hits[]（逐行对照由 source_data_scan 生成）
 
@@ -59,7 +59,7 @@ def figure_key(s: dict) -> str:
 
 
 def load_pairs(run_dir: Path) -> list[dict]:
-    """把三种产物统一成 {a,b,metric:{name,value,threshold},aux:{...},src}。"""
+    """把通过守卫的产物统一成 {a,b,metric:{name,value,threshold},aux:{...},src}。"""
     out: list[dict] = []
     work = run_dir / "work"
 
@@ -71,53 +71,39 @@ def load_pairs(run_dir: Path) -> list[dict]:
                 return hits[0]
         return None
 
-    orb = _pick("orb_batch.json", "*orb*.json")
-    if orb and orb.is_file():
-        try:
-            for f in (json.loads(orb.read_text(encoding="utf-8")).get("flagged") or []):
-                if not (f.get("a") and f.get("b")):
-                    continue
-                out.append({
-                    "a": str(f["a"]), "b": str(f["b"]),
-                    "metric": {"name": "ORB 匹配", "value": f.get("matches"),
-                               "threshold": ">=30 判变换后复用"},
-                    "aux": {"orient": f.get("orient")},
-                    "src": "orb_batch",
-                })
-        except Exception:
-            pass
+    def read(path):
+        return json.loads(path.read_text(encoding="utf-8")) if path else {}
 
-    dh = _pick("dhash_parsed.json", "*dhash*.json")
-    if dh and dh.is_file():
-        try:
-            for p in (json.loads(dh.read_text(encoding="utf-8")).get("pairs") or []):
-                if not (p.get("a") and p.get("b")):
-                    continue
-                d = p.get("dhash")
-                if d is None or d > 32:          # 只留强/灰区下沿，全量 19 万对没有意义
-                    continue
-                out.append({
-                    "a": str(p["a"]), "b": str(p["b"]),
-                    "metric": {"name": "dHash 距离", "value": d, "threshold": "<16 强候选"},
-                    "aux": {"ahash": p.get("ahash")},
-                    "src": "dhash_parsed",
-                })
-        except Exception:
-            pass
+    def key(row):
+        return frozenset(Path(row[t]).name for t in ("a", "b"))
 
-    g1c = _pick("g1c-filtered.json", "*g1c*.json", "*filtered*.json")
-    if g1c and g1c.is_file():
-        try:
-            for p in (json.loads(g1c.read_text(encoding="utf-8")).get("keep") or []):
-                if not (p.get("a") and p.get("b")):
-                    continue
-                out.append({
-                    "a": str(p["a"]), "b": str(p["b"]),
-                    "metric": {"name": "G1.c 过滤后保留", "value": p.get("slice_tol", "")},
-                    "aux": {}, "src": "g1c_keep",
-                })
-        except Exception:
-            pass
+    gate = read(_pick("g1c-filtered.json", "*g1c*.json", "*filtered*.json"))
+    if gate.get("status") == "UNPARSED-DOMINANT":
+        return []
+    keep = {key(p) for p in gate.get("keep", []) if p.get("a") and p.get("b")}
+    data = read(_pick("orb_batch.json", "*orb*.json"))
+    # Legacy batches can only be interpreted with the matching guard-kp file.
+    kp = data.get("kp") or read(_pick("kp.json")).get("kp", {})
+    limit = data.get("max_features", 500)
+    for f in data.get("eligible_flagged", data.get("flagged", [])):
+        if not f.get("a") or not f.get("b") or key(f) not in keep:
+            continue
+        counts = [kp.get(Path(f[t]).name) for t in ("a", "b")]
+        if not all(isinstance(n, int) and 50 <= n < limit for n in counts):
+            continue
+        out.append({
+            "a": f["a"], "b": f["b"],
+            "metric": {"name": "ORB 匹配", "value": f.get("matches"),
+                       "threshold": f">={data.get('strong', 30)} 人工复核"},
+            "aux": {"orient": f.get("orient"), "kp_a": counts[0], "kp_b": counts[1]},
+            "src": "orb_batch",
+        })
+    # G1.c is an allowlist, never a measurement. Gray dHash alone is insufficient.
+    for row in gate.get("keep", []):
+        if row.get("a") and row.get("b") and isinstance(row.get("dhash"), int) and 0 <= row["dhash"] < 16:
+            out.append({"a": row["a"], "b": row["b"],
+                        "metric": {"name": "dHash 距离", "value": row["dhash"], "threshold": "<16 强候选"},
+                        "aux": {"ahash": row.get("ahash")}, "src": "dhash_parsed"})
     return out
 
 
@@ -171,7 +157,10 @@ def pick_pair(needle: str, pairs: list[dict], run_dir: Path,
     best = hits[0]
     # 统一成 a=needle，b=对方
     if Path(best["a"]).name != base:
-        best = dict(best, a=best["b"], b=best["a"])
+        aux = dict(best.get("aux") or {})
+        if "kp_a" in aux:
+            aux["kp_a"], aux["kp_b"] = aux["kp_b"], aux["kp_a"]
+        best = dict(best, a=best["b"], b=best["a"], aux=aux)
     a, b = side(best["a"]), side(best["b"])
     cross = bool(a.get("figure") and b.get("figure") and a["figure"] != b["figure"])
     note = ("跨图对照：两侧来自不同大图，非同源切片——这类最值得看。"
@@ -347,7 +336,15 @@ def main() -> int:
                     loc = item.get("location") or {}
                     # location.figure 里的图号是执行者判断"跟谁比"的依据，优先按它配
                     prefer = re.findall(r"(?:ED)?Fig[_ ]?\d+", str(loc.get("figure") or ""))
-                    pr = pick_pair(needle, pairs, run_dir, prefer)
+                    pool = pairs
+                    if slot == "image.geometric":
+                        pool = [p for p in pool if p["src"] == "orb_batch"]
+                    named = {Path(i["path"]).name for i in item.get("images") or [] if i.get("path")}
+                    if len(named) >= 2:
+                        pool = [p for p in pool if {Path(p["a"]).name, Path(p["b"]).name} == named]
+                    elif len([p for p in pool if Path(needle).name in (Path(p["a"]).name, Path(p["b"]).name)]) > 1:
+                        pool = []  # ambiguous partner, never pick by score
+                    pr = pick_pair(needle, pool, run_dir, prefer)
                     if pr:
                         item["pair"] = pr
                         n_pair += 1
@@ -363,11 +360,7 @@ def main() -> int:
                                                   bool((pr.get("pick") or {}).get("cross_figure")))
                     else:
                         # 诚实：找不到比对对象就说找不到，不能拿单图冒充"对照"
-                        item["pair_missing"] = (
-                            "该面板在本轮比对产物里没有配对记录（dHash / ORB / G1.c 均无此文件）。"
-                            "说明它是单独抽出来看的，不是某对比较的产物——"
-                            "此时分值无从复核，请按人工复查对待。"
-                        )
+                        item["pair_missing"] = "未找到唯一且通过守卫的配对。请核对原始记录和两侧文件名。"
     tables, n_hits = build_data_tables(run_dir)
 
     # ② 数值类 finding：把最硬的那张对照表挂上去（渲染器会在结论旁边直接摆表）

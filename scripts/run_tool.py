@@ -164,7 +164,14 @@ def cmd_parse_dhash(args) -> int:
     if txt is None:
         return 2
     parsed = parse_dhash(txt)
+    parsed["status"] = "OK" if parsed["n_pairs"] else "NO_INPUT"
+    if args.near_out:
+        out_json(dict(status=parsed["status"],
+                      pairs=[p for p in parsed["pairs"] if p["dhash"] <= 60]), args.near_out)
     out_json(parsed, args.out)
+    if not parsed["n_pairs"]:
+        brief("无法解析任何 dHash 配对，请检查输入")
+        return 2
     brief(f"dHash：{parsed['n_pairs']} 对，灰区 {parsed['n_gray']} 对需上 ORB（G2）")
     return 0
 
@@ -218,10 +225,22 @@ def load_pairs(path: str) -> list[dict] | None:
         except json.JSONDecodeError as e:
             brief(f"JSON 解析失败：{e}")
             return None
-        if isinstance(obj, list):
-            return [{"a": x[0], "b": x[1], "dhash": x[2] if len(x) > 2 else None}
-                    for x in obj if isinstance(x, (list, tuple)) and len(x) >= 2]
-        return obj.get("pairs") or obj.get("keep") or []
+        if isinstance(obj, dict):
+            if obj.get("status") in ("UNPARSED-DOMINANT", "NO_INPUT", "LOAD_FAILED"):
+                brief("输入文件状态无效")
+                return None
+            obj = obj.get("keep", obj.get("pairs"))
+        if not isinstance(obj, list):
+            return None
+        rows = []
+        for x in obj:
+            if isinstance(x, list) and len(x) >= 2:
+                x = dict(a=x[0], b=x[1], dhash=x[2] if len(x)>2 else None)
+            if not isinstance(x, dict) or not all(isinstance(x.get(t), str) and x[t] for t in ("a","b")):
+                brief("图对字段缺失，停止处理")
+                return None
+            rows.append(x)
+        return rows
     pairs = []
     for line in txt.splitlines():
         cols = line.split()
@@ -282,13 +301,20 @@ def cmd_filter_adjacent(args) -> int:
     if ratio > args.max_unparsed_ratio:
         # 坐标解析不出来时本守卫等于没跑；放行 169 对会让 G1.c 静默失效
         result["status"] = "UNPARSED-DOMINANT"
+        if args.gray_out:
+            out_json(dict(status=result["status"], pairs=[]), args.gray_out)
         result["note"] = ("坐标解析失败占比超阈值：G1.c 实际未生效。"
                           "检查面板命名是否仍为 <parent>_panel_<i>_y<y1>-<y2>_x<x1>-<x2>.png")
         out_json(result, args.out)
         brief(f"✗ G1.c 未生效：坐标解析失败 {unknown}/{len(pairs)}（{ratio:.0%}）"
               f" > {args.max_unparsed_ratio:.0%}，不得把结果当“已过滤”")
         return 2
-    result["status"] = "OK"
+    result["status"] = "PARTIAL" if unknown else "OK"
+    if args.gray_out:
+        gray = [p for p in keep if isinstance(p.get("dhash"), int) and 16 <= p["dhash"] <= 60
+                and panel_meta(p["a"]) and panel_meta(p["b"])]
+        result["n_gray"] = len(gray)
+        out_json(dict(status=result["status"], pairs=gray), args.gray_out)
     out_json(result, args.out)
     brief(f"G1.c：{len(pairs)} 对 → 保留 {len(keep)} / 拦下 {len(dropped)}"
           f"（其中切片伪影 {n_noise}，不进候选；坐标解析失败 {unknown} 对，按保留处理）")
@@ -479,7 +505,13 @@ def _orb_once(files: list[Path], tool: Path, args) -> dict:
         raise RuntimeError(f"超时 {args.timeout}s（{len(files)} 图）") from e
     except Exception as e:
         raise RuntimeError(f"调用失败：{e}") from e
-    return parse_orb((r.stdout or "") + "\n" + (r.stderr or ""))
+    result = parse_orb((r.stdout or "") + "\n" + (r.stderr or ""))
+    if r.returncode not in (0, 1) or result["n_load_failed"]:
+        raise RuntimeError(f"ORB 失败，退出码 {r.returncode}，加载失败 {result['n_load_failed']}")
+    result["kp"] = {Path(n).name: v for n, v in result["kp"].items()}
+    if set(result["kp"]) != {q.name for q in files}:
+        raise RuntimeError("ORB 未返回全部输入的 kp，拒绝记作已比较")
+    return result
 
 
 def _pair_key(p: dict) -> frozenset:
@@ -549,6 +581,17 @@ def file_fingerprint(p: Path) -> str:
         return "unreadable"
 
 
+def kp_guard(pair, kp, limit):
+    counts = [kp.get(Path(pair[k]).name) for k in ("a", "b")]
+    if None in counts:
+        return "NO_INPUT"
+    if min(counts) < 50:
+        return "LOW_KP"
+    if max(counts) >= limit:
+        return "KP-SATURATED"
+    return "OK"
+
+
 def cmd_orb_batch(args) -> int:
     """分块调外部 image_dup_orb.py，状态文件支持断点续跑。
 
@@ -567,6 +610,9 @@ def cmd_orb_batch(args) -> int:
         return 2
 
     wanted = {frozenset((Path(p["a"]).name, Path(p["b"]).name)) for p in pairs}
+    if any(len(key) != 2 for key in wanted) or args.chunk_size < 2:
+        brief("图对两侧必须不同，chunk-size 至少为 2")
+        return 2
     fp = pairs_fingerprint(pairs)
     tf = file_fingerprint(tool)
     root, tmp_root = stage_ascii_root(Path(args.panels))
@@ -579,6 +625,14 @@ def cmd_orb_batch(args) -> int:
             brief("目标图对里的文件在 --panels 下都找不到")
             return 2
 
+        if len({p.name for p in targets}) != len(targets):
+            brief("目标面板文件重名，无法按 basename 唯一匹配")
+            return 2
+        config = [args.strong, args.weak, args.ratio, args.max_features,
+                  args.one_way, args.chunk_size,
+                  [(f.name, file_fingerprint(f)) for f in targets]]
+        cache_key = hashlib.sha256(json.dumps(config).encode()).hexdigest()
+        kp = {}
         chunks = [targets[i:i + args.chunk_size]
                   for i in range(0, len(targets), args.chunk_size)]
         state_path = Path(args.state) if args.state else None
@@ -608,7 +662,8 @@ def cmd_orb_batch(args) -> int:
             try:
                 st = json.loads(state_path.read_text(encoding="utf-8"))
                 old_pf, old_tf = st.get("pairs_fingerprint"), st.get("tool_fingerprint")
-                if old_pf == fp and old_tf == tf:
+                if old_pf == fp and old_tf == tf and st.get("cache_key") == cache_key:
+                    kp.update(st["kp"])
                     done = st.get("done_chunks", {})
                     collected = st.get("pairs", [])
                     compared = {frozenset(x) for x in st.get("compared", [])}
@@ -626,14 +681,16 @@ def cmd_orb_batch(args) -> int:
                 return
             state_path.parent.mkdir(parents=True, exist_ok=True)
             state_path.write_text(json.dumps(
-                {"pairs_fingerprint": fp, "tool_fingerprint": tf,
+                {"pairs_fingerprint": fp, "tool_fingerprint": tf, "cache_key": cache_key, "kp": kp,
                  "n_requested": len(wanted), "done_chunks": done, "pairs": collected,
                  "compared": [sorted(x) for x in compared]},
                 ensure_ascii=False, indent=2), encoding="utf-8")
 
         for idx, chunk in enumerate(chunks):
             key = str(idx)
-            if key in done:
+            if len(chunk) < 2:
+                continue
+            if key in done and all(f.name in kp for f in chunk):
                 mark_compared(chunk)
                 continue
             try:
@@ -641,6 +698,7 @@ def cmd_orb_batch(args) -> int:
             except RuntimeError as e:
                 brief(f"块 {idx + 1}/{len(chunks)} {e}；已完成块已写入 state，加 --resume 续跑")
                 return 2
+            kp.update(parsed["kp"])
             added = mark_compared(chunk)
             collected.extend(parsed["pairs"])
             load_failed += parsed["n_load_failed"]
@@ -667,6 +725,7 @@ def cmd_orb_batch(args) -> int:
                 except RuntimeError as e:
                     brief(f"补漏组 {i // args.chunk_size + 1} {e}")
                     continue
+                kp.update(parsed["kp"])
                 added = mark_compared(files)
                 collected.extend(parsed["pairs"])
                 load_failed += parsed["n_load_failed"]
@@ -687,7 +746,17 @@ def cmd_orb_batch(args) -> int:
         unresolved = sorted(wanted - compared, key=lambda s: sorted(s))
         hit = [p for p in unique if pair_key(p) in wanted]
         flagged = [p for p in hit if p["flag"] and "weak" not in p["flag"].lower()]
-        cov = {"requested": len(wanted),
+        for row in hit:
+            row["kp_a"], row["kp_b"] = (kp.get(Path(row[t]).name) for t in ("a","b"))
+            row["guard_status"] = kp_guard(row, kp, args.max_features)
+        eligible = [p for p in flagged if p["guard_status"] == "OK"]
+        guards = {}
+        for key in wanted & compared:
+            a, b = sorted(key)
+            status = kp_guard({"a": a, "b": b}, kp, args.max_features)
+            guards[status] = guards.get(status, 0) + 1
+        cov = {"requested": len(wanted), "kp_status": guards,
+               "usable": guards.get("OK", 0),
                "input_covered": len(wanted & compared),
                "output_pairs": len(hit),
                "below_threshold": len(wanted & compared) - len(hit),
@@ -697,6 +766,8 @@ def cmd_orb_batch(args) -> int:
                   "n_pairs_returned": len(unique),
                   "n_pairs_returned_raw": len(collected),
                   "n_duplicates": len(collected) - len(unique),
+                  "kp": kp, "eligible_flagged": eligible, "n_eligible_flagged": len(eligible),
+                  "max_features": args.max_features, "strong": args.strong,
                   "n_pairs_requested": len(wanted),
                   "n_pairs_compared": cov["input_covered"],
                   "coverage": cov,
@@ -714,6 +785,7 @@ def cmd_orb_batch(args) -> int:
         if load_failed:
             brief("✗ 有图加载失败：结果不完整，不得当作“无命中”")
             return 2
+        brief(f"特征点合格 {cov['usable']}/{len(wanted)} 对，强匹配中可复核 {len(eligible)}/{len(flagged)} 对")
         if unresolved:
             brief(f"✗ {len(unresolved)} 对始终未比较（图缺失或补漏失败）：不得当作“无命中”")
             return 3
@@ -736,6 +808,7 @@ def main() -> int:
     p = sub.add_parser("parse-dhash", help="解析 image_dup.py 的 stdout")
     p.add_argument("--stdout", required=True)
     p.add_argument("--out")
+    p.add_argument("--near-out", help="另存距离不超过 60 的图对供 G1.c 使用")
     p.set_defaults(func=cmd_parse_dhash)
 
     p = sub.add_parser("filter-adjacent", help="G1.c 同源相邻切片前置过滤")
@@ -751,6 +824,7 @@ def main() -> int:
                         "不进候选清单（默认 16，与 dHash 强候选阈值一致）")
     p.add_argument("--max-unparsed-ratio", type=float, default=0.5,
                    help="坐标解析失败占比超过此值 → G1.c 视为未生效，退出码 2")
+    p.add_argument("--gray-out", help="另存过滤后 16–60 灰区对")
     p.set_defaults(func=cmd_filter_adjacent)
 
     p = sub.add_parser("guard-kp", help="G1.d kp 饱和守卫")
