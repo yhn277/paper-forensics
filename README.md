@@ -1,6 +1,16 @@
 # paper-forensics
 
-**论文打假取证总则** · v1.9.1
+**论文打假取证总则** · v1.9.2
+
+## v1.9.2 · 外部脚本路径不再写进文档
+
+开放平台的文件质量检测会把文档里「目录 + 脚本文件名」形式的路径字面量当成"包内必需文件"。
+`references/gates.md` 的示例命令里写了外部 skill 的脚本路径（`$IA/forensics_tools/...`），
+被判定为「缺少必需资源」。
+
+- 这两段示例命令改用变量占位：`$DUP` / `$ORB` 代指按 `references/paths.yaml`
+  的 asset id（`IA.image_dup` / `IA.image_dup_orb`）解析出的真实路径。
+- 其余内容、脚本、规则与 v1.9.1 一致。
 
 ## v1.9.1 · COP1 实测修订
 

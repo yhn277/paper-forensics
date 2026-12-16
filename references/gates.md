@@ -82,8 +82,13 @@
 **落地命令**
 
 ```bash
+# 脚本路径不要写死：按 references/paths.yaml 的 asset id 解析出真实路径
+#   IA.image_dup_orb → image_dup_orb 脚本（在外部 skill 里，不在本包内）
+# 下面用 $ORB 代指解析出的路径（$DUP 同理 = IA.image_dup）
+ORB="${ORB:-<解析得到的 image_dup_orb 脚本路径>}"
+
 # 1) 先跑一遍，落原始输出（不要只留 grep 结果，报告要贴全文）
-python "$IA/forensics_tools/image_dup_orb.py" fig2A.png fig5C.png \
+python "$ORB" fig2A.png fig5C.png \
     --strong 30 --weak 12 > "$RUN/orb_fig2A_fig5C.txt" 2>&1
 
 # 2) kp 守卫：逐图抓，任一 <50 就出局
@@ -195,11 +200,15 @@ PY
 **落地命令**
 
 ```bash
+# $DUP = image_dup 脚本路径、$ORB = image_dup_orb 脚本路径（asset id 见 references/paths.yaml）
+DUP="${DUP:-<解析得到的 image_dup 脚本路径>}"
+ORB="${ORB:-<解析得到的 image_dup_orb 脚本路径>}"
+
 # dHash 全比 → 取灰区 → 逐对 ORB（示例为两两）
-python "$IA/forensics_tools/image_dup.py" "$RUN"/panels/*.png > "$RUN/dhash_pairs.txt"
+python "$DUP" "$RUN"/panels/*.png > "$RUN/dhash_pairs.txt"
 awk 'NR>2 && $3>=16 && $3<=60 {print $1, $2, $3}' "$RUN/dhash_pairs.txt" > "$RUN/gray_pairs.txt"
 while read -r a b d; do
-  python "$IA/forensics_tools/image_dup_orb.py" "$RUN/panels/$a" "$RUN/panels/$b" \
+  python "$ORB" "$RUN/panels/$a" "$RUN/panels/$b" \
       --strong 30 --weak 12 | tail -n +3
 done < "$RUN/gray_pairs.txt"
 ```

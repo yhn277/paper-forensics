@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.9.1
+version: 1.9.2
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给已发表论文做发表后质疑：按 15 个核查项调度外部取证脚本，产出带定量证据的单文件 HTML 报告。支持 quick 单点质疑 / full 全文体检 / defense 应诉自证，以及缺依赖时独立的本地 PDF 初筛。只调度、不执行。"
