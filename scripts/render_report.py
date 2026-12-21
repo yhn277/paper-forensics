@@ -664,7 +664,7 @@ def render_sections(ledger: dict, base: Path, embed: bool) -> str:
         # 数值类线索（源数据逐行一致）归这一节，不另开「证据对照」
         extra = render_data_tables(ledger) if key == "data" else ""
         if key=="data":
-            extra=review.r_summary(ledger)+extra
+            extra=review.numeric_notice(ledger,detail=True)+review.r_summary(ledger)+extra
         if items:
             body = "".join(render_finding(f, base, embed) for f in
                            sorted(items, key=lambda x: SEV_ORDER.get(x.get("severity"), 9)))
@@ -1370,6 +1370,7 @@ def render_lite(ledger: dict) -> str:
                 row=w if isinstance(w,dict) else {"title":w}
                 add(row,"待核环节 · "+row.get("title",""),f"weak-{index}")
         if key=="data":
+            if review.numeric_notice(ledger): rows.append(review.numeric_notice(ledger,detail=True))
             if ledger.get("r_runs"): rows.append(review.r_summary(ledger))
             for i,t in enumerate(ledger.get("data_tables",[]),1):
                 add(t,t.get("claim") or "数据对照",f"DT-{i}")
@@ -1383,7 +1384,7 @@ def render_lite(ledger: dict) -> str:
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · 精简版</title>
 <style>{CSS_PATH.read_text(encoding='utf-8')}</style><body><div class="page"><h1>{title} · 精简版</h1>
 <p>点击条目查看完整证据。候选与待核材料不计入 L2 疑点，所有条目都需人工复查。</p>
-{coverage_brief(ledger)}{review.metrics(ledger)}{"".join(blocks)}
+{review.numeric_notice(ledger)}{coverage_brief(ledger)}{review.metrics(ledger)}{"".join(blocks)}
 <footer><a href="report-full.html">完整版</a> · 本报告不构成学术不端认定。</footer></div></body></html>"""
 
 
@@ -1465,7 +1466,7 @@ def build_html(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> st
         "{{TITLE}}": esc((ledger.get("run") or {}).get("paper", {}).get("title") or "未命名论文"),
         "{{MODE}}": esc((ledger.get("run") or {}).get("mode") or ""),
         "{{META_ROWS}}": render_meta(ledger),
-        "{{BANNERS}}": render_banners(ledger),
+        "{{BANNERS}}": review.numeric_notice(ledger)+render_banners(ledger),
         "{{COVERAGE}}": render_coverage(ledger),
         "{{LOGIC_CHAIN}}": render_logic_chain(ledger),
         "{{TOC}}": render_toc(ledger, base),
@@ -1541,6 +1542,9 @@ def main() -> int:
         print_lint(res2)
         return 2
 
+    if review.numeric_notice(ledger):
+        print("数字轨未完成或仅部分完成，不能据此排除数值问题。")
+        print(review.TABLE_REQUEST)
     full = out_dir / "report-full.html"
     full.write_text(html_text, encoding="utf-8")
     lite = out_dir / "report-lite.html"

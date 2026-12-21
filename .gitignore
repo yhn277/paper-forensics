@@ -6,3 +6,4 @@ dist/
 _deps/
 references/paths.local.yaml
 .DS_Store
+r-downloads/

@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 import check_env
+import download_r
 
 
 def routes():
@@ -39,6 +40,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--mode", choices=["quick","full","defense"], default="full")
+    ap.add_argument("--offline",action="store_true",help="缺 R 时不联网下载")
     args = ap.parse_args()
     assets = {a["id"] for a in check_env.resolve_paths()["assets"] if a["exists"]}
     env = args.out.with_suffix(".env.json")
@@ -65,7 +67,9 @@ def main():
     for row in plan:
         if row["id"] in extra:
             row["optional_workers"]=extra[row["id"]]
-    result = dict(mode=args.mode, blocking=info["blocking_fail"], routes=plan)
+    runtime=download_r.ensure(args.out.parent/"r-downloads",offline=args.offline)
+    download_r.announce(runtime)
+    result = dict(mode=args.mode, blocking=info["blocking_fail"], routes=plan,r_runtime=runtime)
     args.out.write_text(json.dumps(result, indent=2), "utf8")
     print(len(plan), "routes. Global blocker:", info["blocking_fail"])
     return 2 if info["blocking_fail"] else 0

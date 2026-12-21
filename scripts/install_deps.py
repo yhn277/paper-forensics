@@ -67,11 +67,11 @@ SYSTEM_DEPS = [
         "cmd": "conda install -c conda-forge poppler",
     },
     {
-        "name": "R + statcheck",
+        "name": "R 与统计包",
         "why": "num.grim_pvalue 的批量模式（单条可人工复算）",
         "auto": False,
-        "reason": "需要 CRAN 联网与 R 环境；非阻塞",
-        "cmd": 'Rscript -e \'install.packages("statcheck", repos="https://cloud.r-project.org")\'',
+        "reason": "缺 R 时 plan_routes.py 自动下载安装文件，不运行安装程序",
+        "cmd": 'Rscript -e \'install.packages(c("jsonlite","statcheck","nlme","readxl","emmeans","effectsize","metafor"), repos="https://cloud.r-project.org")\'',
     },
 ]
 
@@ -183,33 +183,9 @@ def verify_import(mod: str) -> bool:
 
 
 def print_r_plan() -> None:
-    """R + statcheck 的安装计划：只打印，不执行。
-
-    为什么不自动装：R 装完约 300 MB，要写注册表 / 改 PATH，可能要管理员权限；
-    换来的只是 num.grim_pvalue 一个 slot。skill 的定位是「只调度」，不替用户管系统运行时。
-    """
-    print("=" * 96)
-    print("R + statcheck 安装计划（只打印，不执行）")
-    print("=" * 96)
-    print("为什么不自装：R 装完约 300 MB，要写注册表 / 改 PATH，可能要管理员权限；")
-    print("              换来的只是 num.grim_pvalue 一个 slot，收益与风险不匹配。")
-    print("              无头部署时，装 R 属于运维，不属于 skill。")
-    print()
-    print("步骤 1 · 装 R（按平台选一条）")
-    print("  Windows : winget install RProject.R")
-    print("            或从 https://cran.r-project.org/bin/windows/base/ 下载安装包")
-    print("  macOS   : brew install r")
-    print("  Linux   : sudo apt install r-base   （或 sudo dnf install R）")
-    print()
-    print("步骤 2 · 装 statcheck")
-    print('  Rscript -e \'install.packages("statcheck", repos="https://cloud.r-project.org")\'')
-    print()
-    print("步骤 3 · 验证")
-    print('  Rscript -e \'library(statcheck); packageVersion("statcheck")\'')
-    print()
-    print("装完后重跑 check_env.py：num.grim_pvalue 会从 OPTIONAL_MISSING 变为 OK。")
-    print("不想装 R：该 slot 保持 OPTIONAL_MISSING，报告覆盖度会写明原因，不影响其余 13 个 slot。")
-    print()
+    print("plan_routes.py 在缺少 R 时自动从 CRAN 下载到计划目录下的 r-downloads。")
+    print("仅下载，不启动安装程序。离线环境可用 --offline。")
+    print("已有 R 时用 check_env.py 检查各包，按需要安装缺失包。")
 
 
 def main() -> int:
@@ -217,7 +193,7 @@ def main() -> int:
     ap.add_argument("--yes", action="store_true", help="真正执行安装（不带就是 dry-run）")
     ap.add_argument("--only", help="只处理这些包，逗号分隔（pip 名或 import 名）")
     ap.add_argument("--with-r", action="store_true",
-                    help="额外打印 R + statcheck 的安装计划（只打印，永不自动执行）")
+                    help="说明自动下载 R 的流程，本命令仅打印 R 计划")
     args = ap.parse_args()
 
     try:

@@ -938,6 +938,26 @@
       "items": {
         "type": "object"
       }
+    },
+    "numeric_track": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "RUN",
+            "PARTIAL",
+            "UNAVAILABLE",
+            "NOT_PLANNED"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "description": "原始表格核查覆盖度。PDF 文本复核单独记录。"
     }
   },
   "definitions": {

@@ -279,3 +279,67 @@ def bind_tasks(ledger):
         row.setdefault("review_sources", []).append(m)
     if "manual_review" in ledger:
         ledger["manual_review"] = remaining
+
+
+TABLE_REQUEST = (
+    "请提供本篇论文所有相关数据表格，包括正文和补充材料中每张图、每张表的源数据，"
+    "逐样本原始记录、分组与批次对应表、独立重复编号、处理后的汇总表及统计检验输出。"
+    "请保留全部工作表、列名、单位、公式和缺失值标记，并注明对应图号和面板。"
+    "优先提交 XLSX 或 CSV，也可提供可访问的下载链接。涉及个人信息时请先去标识化。"
+)
+
+
+def numeric_status(ledger):
+    """Raw data coverage is independent of PDF-only p-value extraction."""
+    explicit = ledger.get("numeric_track") or {}
+    if explicit.get("status") in ("UNAVAILABLE", "NOT_PLANNED"):
+        return explicit["status"]
+    slots = [
+        s
+        for s in ledger.get("slot_status", [])
+        if str(s.get("slot", "")).startswith(("num.", "table."))
+        and s.get("slot") != "num.grim_pvalue"
+    ]
+    if not slots:
+        if explicit.get("status") in ("RUN", "PARTIAL"):
+            return explicit["status"]
+        return (
+            "UNAVAILABLE"
+            if ledger.get("run", {}).get("mode") == "full"
+            else "NOT_PLANNED"
+        )
+    if (
+        all(s.get("status") == "RUN" for s in slots)
+        and explicit.get("status") != "PARTIAL"
+    ):
+        return "RUN"
+    if any(s.get("status") in ("RUN", "PARTIAL") for s in slots):
+        return "PARTIAL"
+    return "UNAVAILABLE"
+
+
+def numeric_notice(ledger, detail=False):
+    state = numeric_status(ledger)
+    if state not in ("UNAVAILABLE", "PARTIAL"):
+        return ""
+    msg = (
+        "数字轨未完成，原始数值尚未核验。"
+        if state == "UNAVAILABLE"
+        else "数字轨仅部分完成，仍有数据待核验。"
+    )
+    reason = (ledger.get("numeric_track") or {}).get("reason")
+    if not detail:
+        return (
+            '<div class="banner"><strong>' + msg + "</strong> "
+            '<a href="#numeric-request">请提供所有相关数据表格，查看清单</a></div>'
+        )
+    return (
+        '<aside class="pf-review" id="numeric-request"><b>'
+        + msg
+        + "</b>"
+        + ("<p>" + escape(str(reason)) + "</p>" if reason else "")
+        + "<p>仅凭 PDF 或统计表达式检查无法排除源数据问题。</p>"
+        + "<p>"
+        + TABLE_REQUEST
+        + "</p></aside>"
+    )

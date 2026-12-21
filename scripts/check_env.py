@@ -410,20 +410,24 @@ def check_l4() -> None:
 
 
 # ------------------------------------------------------------ L5 外部工具 R
+R_PACKAGES = ("jsonlite","statcheck","nlme","readxl","emmeans","effectsize","metafor")
+
+
 def check_l5() -> None:
     rscript = _find_rscript()
     if not rscript:
-        rec("L5", "R + statcheck", "可选（不强制）", "Rscript 未安装", OPTIONAL_MISSING, False,
-            "python scripts/install_deps.py --with-r  # 查看 R + statcheck 安装计划（skill 不自动装系统运行时）",
-            blocks_slots=["num.grim_pvalue 的批量模式（单条仍可人工复算）"])
+        rec("L5","Rscript","可选","Rscript 未找到",OPTIONAL_MISSING,False,
+            "python scripts/download_r.py --out-dir r-downloads",blocks_slots=[])
         return
-    rc, out = run([rscript, "--vanilla", "-e", 'cat(all(vapply(c("jsonlite","statcheck"),requireNamespace,logical(1),quietly=TRUE)))'], timeout=20)
-    if rc == 0 and "TRUE" in out:
-        rec("L5", "R + statcheck", "可选", "Rscript + statcheck 就位", OK, False, "", blocks_slots=[])
-    else:
-        rec("L5", "R + statcheck", "可选", "Rscript 在，statcheck 或 jsonlite 不在", OPTIONAL_MISSING, False,
-            'Rscript -e \'install.packages(c("statcheck","jsonlite"), repos="https://cloud.r-project.org")\'',
-            blocks_slots=["num.grim_pvalue 的批量模式"])
+    expr = ('for(p in c("'+ '","'.join(R_PACKAGES) +'")) if(requireNamespace(p,quietly=TRUE)) '
+            'cat(p,as.character(packageVersion(p)),sep="=",fill=TRUE)')
+    rc, out = run([rscript,"--vanilla","-e",expr],timeout=60)
+    found=dict(re.findall(r"(?m)^([a-zA-Z]+)=([0-9.]+)",out)) if not rc else {}
+    for pkg in R_PACKAGES:
+        rec("L5","R / "+pkg,"可选",found.get(pkg,"加载失败或未安装"),
+            OK if pkg in found else OPTIONAL_MISSING,False,
+            "" if pkg in found else f'Rscript -e \'install.packages("{pkg}",repos="https://cloud.r-project.org")\'',
+            blocks_slots=[])
 
 
 # --------------------------------------------------------- L6 路径解析实测
@@ -517,8 +521,10 @@ def _find_rscript() -> str | None:
     if p:
         return p
     if os.name != "nt":
-        return None
-    for base in (os.environ.get("ProgramFiles") or r"C://Program Files",
+        mac=Path("/Library/Frameworks/R.framework/Resources/bin/Rscript")
+        return str(mac) if mac.is_file() else None
+    local=Path(os.environ.get("LOCALAPPDATA", "C:/"))/"Programs"
+    for base in (local,os.environ.get("ProgramFiles") or r"C://Program Files",
                  os.environ.get("ProgramFiles(x86)") or r"C://Program Files (x86)"):
         root = Path(base) / "R"
         if not root.is_dir():
