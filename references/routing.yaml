@@ -372,7 +372,7 @@ routes:
     gates: [G3]
     evidence_level: L2
     gives: [每处n的页码与位置, 不一致列表]
-    params: "人工抽取后逐处对齐（无脚本）"
+    params: "人工核对样本单位，调用 scripts/rebuild.py --run-dir <run> --manifest <map> --pdf <pdf>，适配器仅输出 L1 候选"
     never:
       - "只看正文不看图注"
       - "补充材料里的 n 不查"

@@ -66,7 +66,7 @@ def main():
            "R-NUM-02":["adapters/precision.R"],
            "R-NUM-05":["scripts/source_data_scan.py --magnitude-log"],
            "R-IMG-02":["adapters/spatial.py"],"R-NUM-03":["scripts/r_check.py statcheck"],
-           "R-NUM-04":["scripts/r_check.py design","scripts/r_check.py mixed","scripts/r_check.py meta"]}
+           "R-NUM-04":["scripts/rebuild.py","scripts/r_check.py design","scripts/r_check.py mixed","scripts/r_check.py meta"]}
     for row in plan:
         if row["id"] in extra:
             row["optional_workers"]=extra[row["id"]]

@@ -270,6 +270,18 @@ def scan(files, precision_csv=None):
                         lab = headers(rows, j, start)
                         values = [x for i, x in chunk]
                         category = role(lab[-1] if lab else "", values)
+                        # Sequential indices reset at a blank group separator. Retain the
+                        # column in the inventory, but do not treat IDs as replicates.
+                        if (
+                            category == "measurement"
+                            and values[0] == 1
+                            and values.count(1) > 1
+                            and all(
+                                y == x + 1 or (y == 1 and x >= 4 and k > i + 1)
+                                for (i, x), (k, y) in zip(chunk, chunk[1:])
+                            )
+                        ):
+                            category = "index_candidate"
                         if any(idx == j and h < start for h, idx in ids):
                             category = "identifier"
                         addr = [letter(j + 1) + str(i + 1) for i, x in chunk]

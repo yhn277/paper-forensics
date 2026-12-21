@@ -403,6 +403,47 @@ def main() -> int:
             })
             if doc["status"] != "OK":
                 led["numeric_track"] = dict(status="PARTIAL" if cov["measurement"] else "UNAVAILABLE",reason="表格扫描未完成，请查看 source_scan.json 中的错误和覆盖记录。")
+    rebuild = run_dir / "work" / "rebuild.json"
+    if rebuild.exists():
+        result = json.loads(rebuild.read_text("utf8"))
+        led["data_tables"] = [t for t in led["data_tables"] if t.get("source") != "rebuild"]
+        if result["status"] != "OK":
+            track = led.setdefault("numeric_track", {})
+            if track.get("status") != "UNAVAILABLE":
+                track["status"] = "PARTIAL"
+            track["reason"] = (track.get("reason") or "") + " 部分图表或统计结果尚未复核。"
+        coverage = result.get("coverage", {})
+        if coverage:
+            led["data_tables"].append(dict(source="rebuild",
+                claim=f"图表复核 · 清单预期 {coverage['expected']} 项，映射 {coverage['mapped']} 项，图元数量完整 {coverage['plotted']} 项，R 返回统计摘要 {coverage['rebuilt']} 项。按比较项计数。",
+                note="清单之外的图表不计入已核验范围。"))
+        for item in result["panels"]:
+            m = item.get("mapping", {})
+            r = item.get("r", {})
+            coords = " / ".join([m.get("file", ""), m.get("sheet", ""), *m.get("ranges", [])])
+            details = [*item["signals"], *item["gaps"]]
+            if item.get("pairing"):
+                details.append(item["pairing"])
+            if r.get("groups"):
+                details.append("各组 n / 均值 / SEM　" + "，".join(
+                    f"{g['n']} / {g['mean']:.5g} / {g['sem']:.5g}" for g in r["groups"]))
+            if item.get("connections"):
+                details.append("配对连接线 "+item["connections"]["status"])
+            for c in r.get("contrasts",[]):
+                details.append(f"组 {c['groups']} Bonferroni P={c['bonferroni']:.6g}")
+            if "p" in r:
+                details.append(f"{r['method']} 复算 P={r['p']:.6g}，发表 P {m.get('p','未给出')}")
+            for i, check in enumerate(item.get("plot", {}).get("checks", []), 1):
+                if check:
+                    details.append(f"组 {i} 比对 {check['n']} 个图元，最大偏差 {check['max_error']:.4g}")
+            if item.get("plot"):
+                details.append(f"轴单位容差 {item['plot']['tolerance']:.4g}")
+            label = "待复核" if item["signals"] else "材料不足" if item["gaps"] or item.get("pairing") else "已核对指定项目"
+            led["data_tables"].append(dict(source="rebuild",
+                claim=f"{item['panel']} · {label}。" + "。".join(details),
+                review=dict(materials=coords.strip(" /") or "对应图的全部原始表和图号映射",
+                  steps=["核对坐标轴、样本量、单位和配对键。","按图注核对检验方向、多重校正与舍入。"],
+                  decision="只有排除绘图误差与分析口径差异后再评估。")))
     if n_hits > len(tables):
         led.setdefault("data_tables", []).append({
             "claim": f"另有 {n_hits - len(tables)} 条待复核线索",
