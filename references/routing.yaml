@@ -90,7 +90,7 @@ guardrails:
       - "任一切片长宽比 > adjacent_aspect_max → SAME-SOURCE-ADJACENT"
       - "同父图两块长边 <= adjacent_small_max（默认 200 px）→ 小图元重复，同上处理"
     scope: "输入队列须同时含 dHash<16 强候选与 16–60 灰区；强候选原先直接进 findings，更危险"
-    on_hit: "写 candidates[]，source=kp_guard，note 带 SAME-SOURCE-ADJACENT；不进 ORB 队列"
+    on_hit: "写 guard_events[]，source=kp_guard，note 带 SAME-SOURCE-ADJACENT；不进 ORB 队列"
     entry: "python scripts/run_tool.py filter-adjacent --pairs <gray_pairs.txt> --out <filtered.json>"
   G1d:
     name: 适用域与 kp 饱和守卫
@@ -342,7 +342,7 @@ routes:
         kind: r-package
         requires: R
         action: manual_run
-        cmd: 'Rscript -e ''statcheck::statcheck("paper.pdf")'''
+        cmd: 'python scripts/r_check.py statcheck paper.pdf work/statcheck.json'
     requires_assets: [IA.ref.numerical_evidence]
     requires_env: []
     modes: [full, defense]
@@ -432,7 +432,7 @@ routes:
     gates: []
     evidence_level: L2
     gives: [DOI解析布尔, PubMed记录, 撤稿/PubPeer状态]
-    params: "DOI 404 + 无 PubMed 记录 = 确认不存在"
+    params: "DOI 404 或 PubMed 未收录仅记未验证，需再核标题、期刊、卷页及更正记录"
     never:
       - "离线环境使用"
       - "只凭标题搜不到就判不存在"
@@ -492,7 +492,7 @@ page_mapping:
   method: "用 pdftotext -bbox 的 page 属性定位图注所在页；不要用 pdftotext 文本按 '\\f' 切页"
   why: "'\\f' 切页会多出一个空块导致 off-by-one，实测把 Fig4 / Fig7 的图裁成了正文段落"
   verify: "图注页与 300 dpi 整页渲染图逐张核对：Figure 标题与图像是否同页；不一致就取前一/后一页复渲"
-  known_trap: "COP1/Cell：Fig4 caption 在 pdf p9 但图在 p8；Fig7 同理（图注在前一页末尾，图占下一整页）"
+  known_trap: "COP1/Cell：Fig4 caption 在 pdf p9 但图在 p8；Fig7 图在 p14，图注在 p15。图 6 图注 p12–13。各版本须另核。"
   mapping_output: "figures/FigN_p<p>.png，文件名带 pdf 页码，供 panel_split 与 ledger.location.page 回指"
 
 # ============================================================
@@ -568,3 +568,15 @@ pipelines:
     stop_if:
       - "对方指的那一处，本 skill 无对应能力（如条带级）→ 直接说'本工具答不了'，不要绕"
       - "self_check 需要 dHash 距离自证 → 拒绝：同图旋转就是 107"
+
+
+optional_workers:
+  R-IMG-02:
+    command: "python adapters/spatial.py ledger.evidence.json ledger.spatial.json"
+    scope: "仅通过门禁的 ORB 图对。双向互选与 RANSAC 内点仅定位，人工复核后再讨论。"
+  R-NUM-03:
+    command: "python scripts/r_check.py statcheck paper.pdf work/statcheck.json"
+    scope: "NO_EXTRACTABLE_TESTS 不得归为零错误。"
+  R-NUM-04:
+    command: "python scripts/r_check.py design observations.csv work/design.json"
+    scope: "先核验单位与分配，再选择 mixed 或 meta。"

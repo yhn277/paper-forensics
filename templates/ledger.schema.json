@@ -62,7 +62,25 @@
         "weak_links": {
           "type": "array",
           "items": {
-            "type": "string"
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "title"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "review": {
+                    "$ref": "#/definitions/review"
+                  }
+                }
+              }
+            ]
           }
         },
         "summary": {
@@ -226,7 +244,7 @@
     },
     "slot_status": {
       "type": "array",
-      "description": "14 个检测 slot 逐条留痕：把「查不了」从散文升级为结构化数据。非 RUN 必须给 reason；lint 第 11 条复核覆盖度守恒，零结论时据此渲染覆盖度摘要。",
+      "description": "逐路由记录状态和未完成原因。full 模式包含 15 项核查及 1 项预筛。",
       "items": {
         "type": "object",
         "required": [
@@ -271,7 +289,7 @@
     },
     "candidates": {
       "type": "array",
-      "description": "L1 / L1ᵖ / manual_checklist 产出。禁止出现分值。数值类线索不放这里——它们进 `data_tables`（数据疑点）。没有可用图的候选不渲染。",
+      "description": "L1 候选，不进入 findings。被门禁排除的原始记录另存 guard_events。",
       "items": {
         "type": "object",
         "required": [
@@ -284,7 +302,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^C-[0-9]{3}$"
+            "pattern": "^C-[0-9]{3,}$"
           },
           "slot": {
             "type": "string"
@@ -346,13 +364,16 @@
               "null"
             ],
             "description": "无图原因；有 images 时可为空"
+          },
+          "review": {
+            "$ref": "#/definitions/review"
           }
         }
       }
     },
     "manual_review": {
       "type": "array",
-      "description": "工具无能力的项目：不写结论，把原图/原数据放进报告，交读者自查。渲染器在「覆盖度」里折叠显示，不再单开一节。两种写法都接受：完整形（id/slot/reason/checklist）或简写（item/why/how）。",
+      "description": "可按 target_id 精确挂到现有条目。无目标时按 slot 就地展示材料缺口，不推断为异常。",
       "items": {
         "type": "object",
         "properties": {
@@ -391,6 +412,13 @@
             "items": {
               "type": "object"
             }
+          },
+          "review": {
+            "$ref": "#/definitions/review"
+          },
+          "target_id": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "anyOf": [
@@ -753,6 +781,9 @@
                 }
               }
             }
+          },
+          "review": {
+            "$ref": "#/definitions/review"
           }
         }
       }
@@ -863,7 +894,72 @@
             "items": {
               "type": "integer"
             }
+          },
+          "review": {
+            "$ref": "#/definitions/review"
           }
+        }
+      }
+    },
+    "guard_events": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "orb_coverage": {
+      "type": "object",
+      "required": [
+        "requested",
+        "input_covered",
+        "usable"
+      ],
+      "properties": {
+        "requested": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "input_covered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eligible": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "r_runs": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "definitions": {
+    "review": {
+      "type": "object",
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "materials": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "decision": {
+          "type": "string"
         }
       }
     }

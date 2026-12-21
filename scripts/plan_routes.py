@@ -60,6 +60,11 @@ def main():
         missing = sorted((needs-packages) | (set(r["requires_assets"])-assets))
         state = "MISSING" if missing else "MANUAL" if r["primary"] == "null" else "CHECK_INPUT"
         plan.append(dict(id=r["id"], slot=r["slot"], primary=r["primary"], missing=missing, state=state))
+    extra={"R-IMG-02":["adapters/spatial.py"],"R-NUM-03":["scripts/r_check.py statcheck"],
+           "R-NUM-04":["scripts/r_check.py design","scripts/r_check.py mixed","scripts/r_check.py meta"]}
+    for row in plan:
+        if row["id"] in extra:
+            row["optional_workers"]=extra[row["id"]]
     result = dict(mode=args.mode, blocking=info["blocking_fail"], routes=plan)
     args.out.write_text(json.dumps(result, indent=2), "utf8")
     print(len(plan), "routes. Global blocker:", info["blocking_fail"])

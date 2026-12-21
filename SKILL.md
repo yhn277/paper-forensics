@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.9.2
+version: 1.10.0
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给已发表论文做发表后质疑：按 15 个核查项调度外部取证脚本，产出带定量证据的单文件 HTML 报告。支持 quick 单点质疑 / full 全文体检 / defense 应诉自证，以及缺依赖时独立的本地 PDF 初筛。只调度、不执行。"
@@ -12,6 +12,16 @@ description: "调度外部脚本复核已发表论文中的图片、统计、图
 
 **只调度，不执行。** 本 skill 不实现任何取证算法：不自己比对图片、不自己算 p 值、不自己下判定。
 发现自己在"看两张图像不像"或"心算 p 值"——停，那是 `integrity-auditor` 的活。
+
+## 出报告前的复查约定（v1.10.0）
+
+逻辑、图片、数据及其他疑点都要人审。每条证据后直接放对应操作，不把任务集中在末尾。按 docs/RELEASE-1.10.0.md 接入已具备输入的可选工具，记录缺项，不推断未跑结果。
+
+- findings、图片候选、data_tables 和 logic_chain.weak_links 对象逐条写 review.materials、review.steps 和 review.decision。具体指出要哪张原片或哪列数据、如何定位、核对什么、哪种情况应停止推断。弱环节用带 title 和 review 的对象。
+- 已有条目用唯一 target_id 绑定额外核查步骤。独立材料缺口放在 manual_review 并明确 slot。不得仅按数组顺序把表或建议分配给疑点。每条 L1 都标明待核，不能计入 L2。
+- 门禁拦截信息进 guard_events。区分 ORB 的 requested、input_covered、usable、eligible 和 L2+。usable 不足时该路线为 PARTIAL。
+- 对通过门禁的图对，在 attach_evidence 之后调用独立的 adapters/spatial.py，再用输出账本渲染。按匹配点位置和原图上下文编写具体复查步骤。若没有完整图对，保留缺口说明。
+- R-NUM-03 用 scripts/r_check.py statcheck 读 PDF 或文本。结果用 attach_evidence.py 的 --r-result 传入。没有完整可复算表达式时记录 NO_EXTRACTABLE_TESTS。核实原始分组键后才可用 design、mixed 或 meta。所有适配器输出均不自动升级。
 
 ## 一、什么时候用
 
@@ -64,7 +74,7 @@ quick / defense 不自动装环境。
 
 ## 四、五条硬门禁（不可协商，详见 references/gates.md）
 
-1. **判别力守卫（四道）**：`image.*` 每次执行先查四样，任一不过 → **对应工具的结论作废**，条目进 `candidates[]`：
+1. **判别力守卫（四道）**：`image.*` 每次执行先查四样，任一不过 → **对应工具的结论作废**，条目进 `guard_events[]`：
    - **G1.a 纹理**：逐图 `kp ≥ 50`，否则 ORB 结果作废（低纹理图会静默给 0 matches）；
    - **G1.b 平坦度**：灰度 `std ≥ 3` 且灰阶 ≥ 5，否则 **dHash 结果也作废**（空白图 dHash 恒为 0）；
    - **G1.c 同源相邻切片**：同父图且坐标相邻、或长宽比 > 8 → `SAME-SOURCE-ADJACENT`，**不进 G2 的 ORB 队列**（连续热图/幼苗行被纵切后必然高匹配）；
@@ -148,7 +158,7 @@ quick / defense 不自动装环境。
 ### 7.1 证据对照（2026-12-11 新增，必做）
 
 只出一张图、只写一句"24/24 逐位相等"是不够的：读者知道有问题，**看不出哪个对哪个**。
-先执行以下两步。渲染器已内建证据对照，enrich_report.py 仅供旧版 HTML 使用。
+以下是基础流程。需要空间核查时，在两步之间调用适配器并渲染新账本。渲染器已内建证据对照，enrich_report.py 仅供旧版 HTML 使用。
 
 ```bash
 python scripts/attach_evidence.py --ledger <run>/ledger.json --run-dir <run> \
@@ -163,7 +173,7 @@ python scripts/render_report.py --ledger <run>/ledger.evidence.json --out-dir <r
   **不许拿单图冒充对照**——那比不放图更坏。
 - `image.channel_mislabel` 单图即可判，不强行配对。
 - 数值对照表禁止做成截图：数字要能选中、能复制、能自己核对。
-- **人工复查区**：工具没能力的项目（条带级/拼接/流式/图号存在性）不写结论，把原图、原数据、
+- **逐条人工复查**：工具没能力的项目（条带级/拼接/流式/图号存在性）不写结论，把原图、原数据、
   "你可以这样看"三步清单摆进报告，判断权交读者（`ledger.manual_review[]`）。
 - **存疑标签**：`kp<150`、`kp_status=NO-DISCRIMINATIVE-POWER`、或 `human_judgement_required`
   的条目，标题旁固定挂「存疑，需人工判断」。宁可错杀，不许漏标。
@@ -186,11 +196,11 @@ python scripts/render_report.py --ledger <run>/ledger.evidence.json --out-dir <r
 | 情形 | 动作 |
 |---|---|
 | `kp < 50` | 标 `NO-DISCRIMINATIVE-POWER`，转人工；不写"无复用" |
-| `SAME-SOURCE-ADJACENT` / `KP-SATURATED` / `OUT-OF-DOMAIN` | 标 `guard_status`，该工具输出降级到 `candidates[]`，不写 findings |
+| `SAME-SOURCE-ADJACENT` / `KP-SATURATED` / `OUT-OF-DOMAIN` | 标 `guard_status`，该工具输出记录在 `guard_events[]`，不写 findings |
 | 工作目录含非 ASCII | 先换到纯 ASCII 目录再跑；poppler 与 cv2 都会失败，`run_tool.py` 只兜得住 cv2 |
 | `LOAD_FAILED` / `NO_INPUT` / `UNPARSED-DOMINANT` | 该次调用作废，slot 标 `PARTIAL`；先修路径或命名再重跑，**不许写"无命中"** |
 | 需要整图级 ORB | 先过 G1.d；kp 被 `max_features` 截断或输入未经 `panel_split` → 不作复用证据 |
-| 非荧光面板走了 `channel_check` | 标 `OUT-OF-DOMAIN`，分类标签只进 `candidates[]` |
+| 非荧光面板走了 `channel_check` | 标 `OUT-OF-DOMAIN`，分类标签只进 `guard_events[]` |
 | 条带级复用 / 背景拼接 / 流式异常 | 直接说"本工具答不了"，给 `gaps.md` 的人工清单 |
 | 需要源数据 XLSX 但拿不到 | 数字轨全部标 `UNAVAILABLE`，报告顶部挂横幅 |
 | 路径 `exists:false` | 该 route 标 `MISSING`，不许用"应该是这个路径"顶上 |

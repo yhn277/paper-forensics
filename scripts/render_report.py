@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import review
 import hashlib
 import html
 import io
@@ -88,6 +89,8 @@ def esc(s) -> str:
 
 
 def section_key(slot: str) -> str:
+    if slot.startswith("logic"):
+        return "logic"
     if slot.startswith("image"):
         return "image"
     if slot.startswith(("num", "table", "figure")):
@@ -114,6 +117,10 @@ def text_of(ledger: dict) -> str:
         elif d:
             # 类型写错（写成字符串）也要能扫到文本，不许让渲染器崩在 R1 上
             parts.append(str(d))
+    for bucket in ("findings","candidates","manual_review","data_tables"):
+        for row in ledger.get(bucket,[]):
+            if row.get("review"):
+                parts.append(json.dumps(row["review"],ensure_ascii=False))
     return "\n".join(parts)
 
 
@@ -133,10 +140,35 @@ def validate_schema(ledger: dict) -> list[str]:
     for key in schema.get("required", []):
         if key not in ledger:
             errs.append(f"缺必填顶层键 `{key}`（0 条结论也要显式写 \"findings\": []）")
-    for key in ("findings", "candidates", "slot_status", "sections", "manual_review"):
+    for key in ("findings","candidates","slot_status","sections","manual_review","guard_events","data_tables","r_runs"):
         if key in ledger and not isinstance(ledger[key], list):
             errs.append(f"`{key}` 必须是数组，实际是 {type(ledger[key]).__name__}")
 
+    if errs:
+        return errs
+    for key in ("findings","candidates","data_tables","manual_review","r_runs"):
+        for i, row in enumerate(ledger.get(key, [])):
+            if not isinstance(row,dict):
+                errs.append(f"{key}[{i}] 必须为对象")
+                continue
+            rv=row.get("review",{})
+            if "review" in row and (not isinstance(rv,dict) or not isinstance(rv.get("steps"),list)
+                                    or not rv["steps"] or not all(isinstance(x,str) and x.strip() for x in rv["steps"])):
+                errs.append(f"{key}[{i}].review.steps 必须为非空字符串数组")
+    chain=ledger.get("logic_chain") or {}
+    if not isinstance(chain,dict) or not isinstance(chain.get("weak_links",[]),list):
+        return ["logic_chain.weak_links 必须是数组"]
+    for w in chain.get("weak_links",[]):
+        if isinstance(w,str):
+            continue
+        if not isinstance(w,dict) or not w.get("title"):
+            errs.append("weak_links 对象必须有 title")
+        elif "review" in w:
+            rv=w["review"]
+            if not isinstance(rv,dict) or not isinstance(rv.get("steps"),list) or not rv["steps"] or not all(isinstance(v,str) and v.strip() for v in rv["steps"]):
+                errs.append("weak_links.review.steps 必须是非空字符串数组")
+    if errs:
+        return errs
     # 嵌套类型：写错要在 schema 阶段报清楚，不许让渲染器崩在 lint / 渲染里
     for i, f in enumerate(ledger.get("findings") or []):
         if not isinstance(f, dict):
@@ -326,7 +358,7 @@ def lint(ledger: dict, html_text: str | None = None) -> dict:
     elif degraded:
         cov_notes.append("仅有 run.degraded[] 散文留痕（建议补 slot_status[]）")
     if not findings and isinstance(skip_n, int) and skip_n > 0:
-        cov_notes.append(f"0 条 L2 结论 + {skip_n} 个 slot 未执行 → 覆盖度摘要必渲染")
+        cov_notes.append(f"0 条 L2 结论 + {skip_n} 个 slot 未完整执行 → 覆盖度摘要必渲染")
     add(11, "覆盖度守恒与降级留痕（零结论时防静默跳过）", not cov_bad,
         ("；".join(cov_notes) or "无降级项") if not cov_bad else "不合规：" + "; ".join(cov_bad))
 
@@ -589,7 +621,37 @@ def render_finding(f: dict, base: Path, embed: bool) -> str:
       <tr><th>我在哪失效</th><td>{esc(defense.get('cannot_answer'))}</td></tr>
     </tbody></table>
   </div>
+  {review.actions(f, section_key(f.get("slot","")))}
 </article>"""
+
+
+def review_cases(ledger, key, base, embed):
+    cards = []
+    if key=="logic":
+        for index,w in enumerate((ledger.get("logic_chain") or {}).get("weak_links",[]),1):
+            row=w if isinstance(w,dict) else {"title":w}
+            cards.append(f'<article class="pf-case" id="weak-{index}"><h3>待核环节 · '+esc(row.get("title"))+'</h3>'+review.actions(row,key)+'</article>')
+    for index,raw in enumerate(ledger.get("manual_review") or [],1):
+        m=_norm_manual(raw)
+        if section_key(m.get("slot") or "other")!=key or m.get("pair"):
+            continue
+        imgs=""
+        for im in m.get("images") or []:
+            src=resolve_img(im.get("path"),base)
+            if src:
+                imgs+=f'<img src="{img_tag(src,embed,900)}" alt="{esc(im.get("caption"))}">'
+        cards.append(f'<article class="pf-case" id="manual-{index}"><h3>待核材料 · '+esc(m.get("title") or m.get("slot"))+'</h3><p>'+esc(m.get("reason"))+'</p>'+imgs+review.actions(m,key)+'</article>')
+    if key!="image":
+        for c in ledger.get("candidates",[]):
+            if section_key(c.get("slot",""))==key and not c.get("table") and not c.get("pair"):
+                cards.append(f'<article class="pf-case"><h3>待核线索 · {esc(c.get("id"))}</h3><p>{esc(c.get("note"))}</p>'+review.actions(c,key)+'</article>')
+    if key=="image":
+        cards.append(render_evidence(ledger,base,embed))
+        for c in ledger.get("candidates",[]):
+            if not c.get("pair") and c.get("slot","").startswith("image.") and (c.get("images") or c.get("review")):
+                pics="".join(f'<img src="{img_tag(src,embed,640)}" alt="{esc(im.get("caption"))}">' for im in c.get("images",[]) if (src:=resolve_img(im.get("path"),base)))
+                cards.append(f'<article class="pf-case" id="case-{esc(c.get("id"))}"><h3>候选 · {esc(c.get("id"))}</h3><p>{esc(c.get("note"))}</p>'+pics+review.actions(c,key)+'</article>')
+    return "".join(cards)
 
 
 def render_sections(ledger: dict, base: Path, embed: bool) -> str:
@@ -601,6 +663,8 @@ def render_sections(ledger: dict, base: Path, embed: bool) -> str:
         note = (declared.get(key) or {}).get("empty_note")
         # 数值类线索（源数据逐行一致）归这一节，不另开「证据对照」
         extra = render_data_tables(ledger) if key == "data" else ""
+        if key=="data":
+            extra=review.r_summary(ledger)+extra
         if items:
             body = "".join(render_finding(f, base, embed) for f in
                            sorted(items, key=lambda x: SEV_ORDER.get(x.get("severity"), 9)))
@@ -613,11 +677,11 @@ def render_sections(ledger: dict, base: Path, embed: bool) -> str:
             note_html = (f'<div class="empty">{esc(note)}</div>' if note else
                          '<div class="empty">无。本分节未检出达到 L2 的疑点；'
                          '这不等于“已排除”，检查范围见页脚环境与能力声明。</div>')
-        if extra:
-            note_html = ('<div class="chapter-note">下面每一条都附逐行数值：'
+        if key=="data" and ledger.get("data_tables"):
+            note_html = ('<div class="chapter-note">数据线索须结合原始记录复查。提供逐行数据时，'
                          '两侧并排、相等格标红，可自行核对，不必相信任何结论。</div>')
         out.append(f'<section class="chapter" id="sec-{key}"><h2>{esc(title)}</h2>'
-                   f'{note_html}{body}{extra}</section>')
+                   f'{note_html}{body}{extra}{review_cases(ledger,key,base,embed)}</section>')
     return "\n".join(out)
 
 
@@ -680,14 +744,14 @@ def render_data_tables(ledger: dict) -> str:
         if not str(c.get("slot") or "").startswith(("num.", "table.")):
             continue
         if isinstance(c.get("table"), dict) and c["table"].get("rows"):
-            views.append(dict(c["table"], claim=c.get("claim") or c.get("note")))
+            views.append({**c["table"],"claim":c.get("claim") or c.get("note"),"review":c.get("review")})
 
     cards: list[str] = []
     seen: set = set()
     for t in views:
-        if not t.get("rows"):
+        if not (t.get("rows") or t.get("claim")):
             continue
-        key = (tuple(t.get("headers") or []), len(t["rows"]))
+        key = json.dumps(t,sort_keys=True,ensure_ascii=False)
         if key in seen:
             continue
         seen.add(key)
@@ -696,9 +760,10 @@ def render_data_tables(ledger: dict) -> str:
         n = len(cards) + 1
         cards.append(
             f'<article class="data-fact" id="DT-{n}">'
-            f'<h3><span class="fid">DT-{n}</span>{esc(claim)}</h3>'
+            f'<h3><span class="fid">DT-{n} · 待核线索</span>{esc(claim)}</h3>'
             + (f'<div class="chapter-note">{esc(note)}</div>' if note else "")
-            + _table_html(t)
+            + (_table_html(t) if t.get("rows") else "")
+            + review.actions(t,"data")
             + "</article>")
     return "".join(cards)
 
@@ -744,14 +809,27 @@ def render_evidence(ledger: dict, base: Path, embed: bool) -> str:
         a, b = p.get("a") or {}, p.get("b") or {}
         sa, sb = resolve_img(a.get("path") or "", base), resolve_img(b.get("path") or "", base)
         title = " · ".join(x for x in (str(it.get("id") or ""), str(it.get("slot") or "")) if x)
+        anchor="case-"+esc(it.get("id") or str(len(cards)+1))
+        label="候选 · 不构成疑点" if it in (ledger.get("candidates") or []) else "证据对照"
+        task=review.actions(it,"image") if it not in (ledger.get("findings") or []) else ""
+        spatial=it.get("spatial") or {}
+        plot=resolve_img(spatial.get("plot"),base)
+        if spatial and not plot:
+            task=f'<p>空间复核未生成定位图 · {esc(spatial.get("status"))}</p>'+task
+        if plot:
+            task=(f'<p>空间复核 · {esc(spatial.get("status"))} · 双向互选 {esc(spatial.get("mutual"))} · 几何内点 {esc(spatial.get("inliers"))}。绿色连线表示内点，橙色表示其余互选点。仅供定位。</p>'
+                  f'<img class="pf-match" src="{img_tag(plot,embed,1500)}" alt="空间匹配点对照">'+task)
         if not (sa and sb):
             miss = "、".join([x for x, ok in (("A", sa), ("B", sb)) if not ok])
-            cards.append(f'<div class="evi"><div class="evi-head">'
+            cards.append(f'<div class="evi" id="{anchor}"><div class="evi-head">'
                          f'<span class="evi-title">{esc(title)}</span>'
                          f'<span class="evi-metric">{esc(miss)} 侧图像未取到，无法并排复核</span>'
-                         f'</div></div>')
+                         f'</div>{task}</div>')
             continue
         m, aux = p.get("metric") or {}, p.get("aux") or {}
+        def link(src):
+            return img_tag(src,True) if embed else src.as_uri()
+
         bits = []
         if m.get("name"):
             bits.append(f'{esc(m["name"])} <b>{esc(m.get("value"))}</b>'
@@ -761,63 +839,23 @@ def render_evidence(ledger: dict, base: Path, embed: bool) -> str:
                 bits.append(f"{lb} <b>{esc(aux[k])}</b>")
         if aux.get("orient") not in (None, ""):
             bits.append(f'方向 <b>{esc(ORIENT_CN.get(str(aux["orient"]), aux["orient"]))}</b>')
-        note = p.get("note") or ""
+        note = it.get("note") or it.get("reason") or p.get("note") or ""
         cards.append(
-            f'<div class="evi"><div class="evi-head"><span class="evi-title">{esc(title)}</span>'
+            f'<div class="evi" id="{anchor}"><div class="evi-head"><span class="evi-title">{label} · {esc(title)}</span>'
             f'<span class="evi-metric">A ↔ B · ' + (" · ".join(bits) or "无分值") + "</span></div>"
             f'<div class="evi-grid">'
             f'<figure class="evi-side a"><span class="side-tag">A</span>'
-            f'<a href="{sa.as_uri()}" target="_blank" rel="noopener" title="点开看原图（本机文件）">'
+            f'<a href="{link(sa)}" download="{esc(sa.name)}" title="保存原始切块">'
             f'<img src="{img_tag(sa, embed, EVIDENCE_MAX_PX)}" alt="{esc(_fig_label(a))}" loading="lazy"></a>'
             f"<figcaption>{esc(_fig_label(a))}</figcaption></figure>"
             f'<figure class="evi-side b"><span class="side-tag">B</span>'
-            f'<a href="{sb.as_uri()}" target="_blank" rel="noopener" title="点开看原图（本机文件）">'
+            f'<a href="{link(sb)}" download="{esc(sb.name)}" title="保存原始切块">'
             f'<img src="{img_tag(sb, embed, EVIDENCE_MAX_PX)}" alt="{esc(_fig_label(b))}" loading="lazy"></a>'
             f"<figcaption>{esc(_fig_label(b))}</figcaption></figure>"
             f"</div>"
             + (f'<div class="evi-foot">{esc(note)}</div>' if note else "")
-            + "</div>")
-    return ('<section class="chapter" id="sec-evidence"><h2>证据对照（A / B 两处对号）</h2>'
-            # 默认收起：命中多时一屏放不下，读者应先看结论、需要核对再展开
-            f'<details class="fold"><summary>{len(cards)} 组图片对照'
-            '（点击展开，A/B 并排逐组核对）</summary>'
-            f'<div class="chapter-note">本节只搬运本轮已算出的图片比对：{len(cards)} 组。'
-            '分值、方向、坐标来自工具原始输出，未做二次判断；'
-            '数值类的逐行对照在「数据疑点」里。</div>'
-            + "".join(cards) + "</details></section>")
-
-
-def render_capability_gaps(ledger: dict) -> str:
-    """「工具做不到的事」：并进覆盖度，不再单开「人工复查」节。
-
-    为什么改：一个独立的「人工复查」章节会被读成「这里有疑点」，
-    而其中大多数只是能力缺口（条带级、拼接检测）。任何疑点本来都要人看，
-    单列一节只会制造噪声。这里保留一句话交代边界，默认收起。
-
-    条目写法各轮不一（item/why/how 或 id/slot/reason/checklist），先归一化；
-    既没有理由也没有看法的空条目直接不显示。
-    """
-    items = []
-    for raw in (ledger.get("manual_review") or []):
-        m = _norm_manual(raw)
-        if not (m.get("reason") or m.get("checklist")):
-            continue
-        if _is_low_value_manual(m):
-            continue
-        items.append(m)
-    if not items:
-        return ""
-    lis = []
-    for m in items:
-        head = m.get("title") or m.get("slot") or "未命名"
-        why = m.get("reason") or ""
-        how = "；".join(m.get("checklist") or [])
-        lis.append(f"<li><b>{esc(head)}</b>：{esc(why)}"
-                   + (f"<br><span class='gap-how'>怎么补：{esc(how)}</span>" if how else "")
-                   + "</li>")
-    return (f'<details class="fold gap"><summary>工具做不到的 {len(items)} 项'
-            '（不是“查过没问题”，是“查不了”）</summary>'
-            f'<ul class="gaplist">{"".join(lis)}</ul></details>')
+            + task + "</div>")
+    return ('<div id="sec-evidence"><h3>图片对照与复查</h3><p>点击 A 或 B 保存原始切块。匹配分数仅用于筛查。</p>' + "".join(cards) + '</div>')
 
 
 def _panel_short(cap: str) -> str:
@@ -941,14 +979,6 @@ def _is_low_value_candidate(c: dict, min_matches: int = 30) -> bool:
                          "几乎认不出特征", "资产缺失", "无可用图"))
 
 
-def _is_low_value_manual(m: dict) -> bool:
-    """人工复查只留「工具真没能力」的项目；文字标签、图号伪引用、样本量抽录不进。"""
-    reason = m.get("reason") or ""
-    if any(w in reason for w in ("文字标签", "坐标轴", "同图重切", "字符重叠")):
-        return True
-    return (m.get("slot") or "") in {"figure.citation", "num.samplesize"}
-
-
 def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> str:
     """候选清单：位置列带缩略图 + 可点 chip，弹窗里并排看 A/B。
 
@@ -960,7 +990,7 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
         return ""
     shown = []
     for c in cs:
-        if _is_low_value_candidate(c):
+        if not c.get("slot","").startswith("image.") or _is_low_value_candidate(c):
             continue
         # 一张图都取不到 = 读者无法复核，默认不构成线索（数值类的另有「数据疑点」一处）
         if not any(resolve_img(im.get("path") or "", base) for im in (c.get("images") or [])):
@@ -968,9 +998,7 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
         shown.append(c)
     if not shown:
         return ('<section class="chapter" id="sec-candidates"><h2>候选清单（不构成疑点）</h2>'
-                '<div class="empty">本次未发现达到标准的图片疑点：没有跨图复用或 PS 痕迹。'
-                '<br>文字标签、坐标轴字形、同图切片这类低价值线索已不计入——它们几乎不可能出错，'
-                '列出来只会把真线索埋掉。</div></section>')
+                '<div class="empty">本轮没有可展示的图片候选。未覆盖的部分仍需核查。</div></section>')
     rows: list[str] = []
     data: dict[str, dict] = {}
     for c in shown:
@@ -992,7 +1020,7 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
                 f'<button type="button" class="thumb" data-cand="{esc(cid)}" '
                 f'data-side="{esc(side)}" title="点开看图：{esc(cap)}">'
                 f'<img id="{esc(tid)}" src="{img_tag(src, embed, THUMB_MAX_PX)}" '
-                f'data-path="{esc(src.as_uri())}" alt="{esc(cap)}" loading="lazy"></button>'
+                f'data-path="{img_tag(src,True) if embed else esc(src.as_uri())}" alt="{esc(cap)}" loading="lazy"></button>'
                 f'<span class="chip">{esc(side.upper())} · {esc(_panel_short(short))}</span></div>')
             payload.append({"key": tid, "caption": cap,
                             "note": "重裁（非比对原件）" if im.get("recovered") else ""})
@@ -1012,7 +1040,7 @@ def render_candidates(ledger: dict, base: Path, embed: bool, slice_tol: int = 16
             f'<tr data-cid="{esc(cid)}"><td>{esc(cid)}</td><td>{esc(c.get("slot"))}</td>'
             f'<td class="loc"><div class="thumbs">{th}</div>'
             f'<div class="locfig">{esc(fig)}</div></td>'
-            f'<td>{_note_html(c.get("note") or "")}</td>'
+            f'<td>{_note_html(c.get("note") or "")} <a href="#case-{esc(cid)}">查看复查步骤</a></td>'
             f'<td><span class="tag">{esc(c.get("source"))}</span></td></tr>')
 
     js = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
@@ -1040,11 +1068,10 @@ def _cand_dialog() -> str:
   <div id="dlg-grid" class="dlg-grid"></div>
   <dl id="dlg-meta" class="dlg-meta"></dl>
   <p id="dlg-note" class="dlg-note"></p>
-  <p class="dlg-hint">页内是缩略图（长边 __THUMB_PX__px）。要看原始像素，点下面的「打开原图」，
-    用系统看图打开本地原文件——报告本身不带原图，所以体积小。</p>
+  <p class="dlg-hint">缩略图长边最多 __THUMB_PX__px，可保存原始切块。</p>
   <footer class="dlg-foot">
     <button type="button" id="dlg-zoom">放大</button>
-    <a id="dlg-dl" target="_blank" rel="noopener">打开原图（本机文件）</a>
+    <a id="dlg-dl" download="panel.png">保存切块</a>
   </footer>
 </dialog>
 <script>
@@ -1145,14 +1172,14 @@ def render_chart(findings: list[dict]) -> str:
                     f'<span>{n}</span></div>')
     return ('<section class="chapter" id="sec-summary"><h2>疑点汇总</h2>'
             f'<div class="chart">{"".join(rows)}</div>'
-            f'<div class="chapter-note">共 {len(findings)} 条 finding，按严重度分布；'
+            f'<div class="chapter-note">共 {len(findings)} 条 L2 及以上疑点，按严重度分布。'
             f'候选清单不计入。</div></section>')
 
 
 def render_toc(ledger: dict, base: Path | None = None) -> str:
     """目录：条目数必须和正文实际显示的一致，否则读者按目录找会落空。"""
     lis = []
-    if ledger.get("counts") or ledger.get("slot_status"):
+    if ledger.get("counts") or ledger.get("slot_status") or ledger.get("orb_coverage"):
         lis.append('<li><a href="#sec-coverage">本次覆盖度</a></li>')
     for key, title in DEFAULT_SECTIONS:
         items = [f for f in (ledger.get("findings") or [])
@@ -1162,14 +1189,9 @@ def render_toc(ledger: dict, base: Path | None = None) -> str:
             f'{esc((f.get("claim") or "")[:36])}…</a>'
             + ('<span class="sev">存疑</span>' if needs_flag(f) else "") + "</li>"
             for f in sorted(items, key=lambda x: SEV_ORDER.get(x.get("severity"), 9)))
-        n_extra = 0
-        if key == "data" and not items and (ledger.get("data_tables") or []):
-            n_extra = len([t for t in ledger["data_tables"] if t.get("rows") or t.get("claim")])
         lis.append(f'<li><a href="#sec-{key}">{esc(title)}</a>'
-                   f'<span class="sev">（{len(items) + n_extra}）</span>'
+                   f'<span class="sev">（L2+ {len(items)}）</span>'
                    + (f'<ul class="toc-sub">{sub}</ul>' if sub else "") + "</li>")
-    if ledger.get("manual_review"):
-        pass  # 能力缺口并进覆盖度，目录不再单列
     n_evi = sum(1 for b in ("findings", "candidates", "manual_review")
                 for it in (ledger.get(b) or [])
                 if it.get("pair") and not str(it.get("slot") or "").startswith(("num.", "table.")))
@@ -1177,7 +1199,7 @@ def render_toc(ledger: dict, base: Path | None = None) -> str:
         lis.append(f'<li><a href="#sec-evidence">证据对照（A / B 两处对号）</a>'
                    f'<span class="sev">（{n_evi}）</span></li>')
 
-    cands = [c for c in (ledger.get("candidates") or []) if not _is_low_value_candidate(c)]
+    cands = [c for c in (ledger.get("candidates") or []) if c.get("slot","").startswith("image.") and not _is_low_value_candidate(c)]
     if base is not None:
         cands = [c for c in cands
                  if any(resolve_img(im.get("path") or "", base) for im in (c.get("images") or []))]
@@ -1236,7 +1258,7 @@ STATUS_PLAIN = {
     "NO_CAPABILITY": "本工具没有这项能力",
     "UNAVAILABLE": "缺源数据，做不了",
     "OPTIONAL_MISSING": "可选组件没装",
-    "PARTIAL": "只做了一半",
+    "PARTIAL": "部分执行",
     "SKIPPED": "跳过",
     "OK": "已执行",
     "RUN": "已执行",
@@ -1276,13 +1298,13 @@ def render_coverage(ledger: dict) -> str:
     planned, run_n, skip_n = (counts.get(k) for k in ("slots_planned", "slots_run", "slots_skipped"))
     rows = _coverage_rows(ledger)
     if not rows and not isinstance(planned, int):
-        return ""
+        return '<section id="sec-coverage"><h2>覆盖度未记录</h2>'+review.metrics(ledger)+'</section>'
 
     skipped = [r for r in rows if r[1] in SKIP_STATUSES]
     partial_n = sum(1 for r in rows if r[1] == "PARTIAL")
     if isinstance(planned, int):
         rest_n = max(0, (skip_n or 0) - partial_n)
-        summary = (f"{planned} 个检测 slot：{run_n or 0} 完整执行 / {partial_n} 部分执行 / "
+        summary = (f"{planned} 条计划路线（含预筛时一并计入），{run_n or 0} 完整执行 / {partial_n} 部分执行 / "
                    f"{rest_n} 未执行；本次 {len(findings)} 条达到 L2 的疑点。")
     else:
         summary = f"本次 {len(findings)} 条达到 L2 的疑点；覆盖度见下表。"
@@ -1300,7 +1322,7 @@ def render_coverage(ledger: dict) -> str:
         warn = ('<div class="cov-warn">本次 0 条达到 L2 的疑点。四个分节里的“无”只表示'
                 '本工具在本篇上未产出可交付证据，<strong>不等于“已排除”</strong>；'
                 '未执行的能力见下表，判断权归读者。</div>')
-    gaps = render_capability_gaps(ledger)
+    gaps = review.metrics(ledger)
     return ('<section class="coverage" id="sec-coverage"><h2>本次覆盖度</h2>'
             f'<div class="chapter-note">{esc(summary)}</div>{warn}{table}{gaps}</section>')
 
@@ -1316,7 +1338,7 @@ def coverage_brief(ledger: dict) -> str:
     lines: list[str] = []
     if isinstance(planned, int):
         rest_n = max(0, (skip_n or 0) - partial_n)
-        lines.append(f"<li><strong>覆盖度</strong>：{planned} 个 slot，{run_n or 0} 完整执行 / "
+        lines.append(f"<li><strong>覆盖度</strong>　{planned} 条计划路线，{run_n or 0} 完整执行 / "
                      f"{partial_n} 部分执行 / {rest_n} 未执行；本次 {len(findings)} 条 L2 疑点。</li>")
     for s, st, reason, _ref in skipped[:8]:
         lines.append(f"<li>{esc(s)} · {esc(st)}：{esc(reason)}</li>")
@@ -1334,40 +1356,35 @@ def coverage_brief(ledger: dict) -> str:
 def render_lite(ledger: dict) -> str:
     """lite：四段，只有决策信息。R2/R3 照旧；R1/R4/R5 豁免。"""
     fs = sorted(ledger.get("findings") or [], key=lambda x: SEV_ORDER.get(x.get("severity"), 9))
-    must = fs[:3]
-    later = fs[3:6]
-
-    def li(f):
-        return (f'<li><a href="report-full.html#{esc(f.get("id"))}">'
-                f'[{esc(f.get("id"))} · {SEV_CN.get(f.get("severity"), "?")}]</a> '
-                f'{esc(f.get("claim"))}</li>')
-
-    concl = (fs[0].get("claim") if fs else
-             "无达到 L2 的疑点（不等于“已排除”；未覆盖范围见完整版页脚）")
-    nxt = (ledger.get("next_actions") or
-           ["向作者索取原始未裁剪图与源数据 XLSX（用于把“疑似”变成可复现证据）"])
-    return f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
-<title>{esc((ledger.get('run') or {}).get('paper', {}).get('title') or '')} · 精简版</title>
-<style>{CSS_PATH.read_text(encoding='utf-8')}</style></head><body><div class="page">
-<h1>{(ledger.get('run') or {}).get('paper', {}).get('title') or '未命名'} · 精简版</h1>
-<div class="chapter-note">四段决策版。每条带编号，点回完整版。语体：R2 证据挂载、R3 评价词后置照旧执行。</div>
-
-{coverage_brief(ledger)}
-
-<h2>必须改的 3 处</h2>
-<ul>{''.join(li(f) for f in must) or '<li>无。本次覆盖度与未执行项见上节，这不等于“已排除”。</li>'}</ul>
-
-<h2>建议查的 3 处</h2>
-<ul>{''.join(li(f) for f in later) or '<li>无。</li>'}</ul>
-
-<h2>一句话结论（保留“疑似”）</h2>
-<p><strong>疑似</strong>：{esc(concl)}</p>
-
-<h2>下一步</h2>
-<ul>{''.join(f'<li>{esc(x)}</li>' for x in nxt)}</ul>
-
-<footer><p>证据等级与完整实测见 <a href="report-full.html">完整版</a>。本报告为发表后质疑材料，不构成学术不端认定。</p></footer>
-</div></body></html>"""
+    title=esc(ledger.get("run",{}).get("paper",{}).get("title") or "未命名")
+    blocks=[]
+    for key,group in DEFAULT_SECTIONS:
+        rows=[]
+        def add(it,label,link):
+            rows.append(f'<article class="pf-case"><a href="report-full.html#{esc(link)}">{esc(label)}</a>'+review.actions(it,key)+'</article>')
+        for f in fs:
+            if section_key(f.get("slot",""))==key:
+                add(f,f.get("claim"),f.get("id"))
+        if key=="logic":
+            for index,w in enumerate((ledger.get("logic_chain") or {}).get("weak_links",[]),1):
+                row=w if isinstance(w,dict) else {"title":w}
+                add(row,"待核环节 · "+row.get("title",""),f"weak-{index}")
+        if key=="data":
+            if ledger.get("r_runs"): rows.append(review.r_summary(ledger))
+            for i,t in enumerate(ledger.get("data_tables",[]),1):
+                add(t,t.get("claim") or "数据对照",f"DT-{i}")
+        for c in ledger.get("candidates",[]):
+            if section_key(c.get("slot",""))==key and (key!="image" or c.get("pair") or c.get("images") or c.get("review")):
+                add(c,"候选 "+c.get("id","")+" · "+c.get("note",""),"case-"+c.get("id","") if key=="image" else "sec-"+key)
+        for index,m in enumerate(ledger.get("manual_review",[]),1):
+            if section_key(m.get("slot") or "other")==key:
+                add(m,"待核材料 · "+str(m.get("title") or m.get("item") or m.get("slot")),f"manual-{index}" if not m.get("pair") else "sec-evidence")
+        blocks.append(f'<h2>{group}</h2>'+("".join(rows) or "<p>无可列条目。</p>"))
+    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · 精简版</title>
+<style>{CSS_PATH.read_text(encoding='utf-8')}</style><body><div class="page"><h1>{title} · 精简版</h1>
+<p>点击条目查看完整证据。候选与待核材料不计入 L2 疑点，所有条目都需人工复查。</p>
+{coverage_brief(ledger)}{review.metrics(ledger)}{"".join(blocks)}
+<footer><a href="report-full.html">完整版</a> · 本报告不构成学术不端认定。</footer></div></body></html>"""
 
 
 JS = r"""
@@ -1415,17 +1432,14 @@ def render_logic_chain(ledger: dict) -> str:
         f'<span class="lc-st" data-s="{esc(c.get("strength") or "")}">'
         f'{esc(CLAIM_STRENGTH.get(c.get("strength"), "未评"))}</span></li>'
         for c in claims)
-    weak = lc.get("weak_links") or []
-    weak_html = ("<ul>" + "".join(f"<li>{esc(w)}</li>" for w in weak) + "</ul>"
-                 if weak else '<p class="lc-none">未发现明显断链。</p>')
     src = lc.get("source")
     src_note = f'<div class="chapter-note">来源：{esc(src)}。</div>' if src else ""
-    return (f'<section class="chapter" id="sec-logic"><h2>论文逻辑链</h2>{src_note}'
+    return (f'<section class="chapter" id="sec-chain"><h2>论文逻辑链</h2>{src_note}'
             f'<div class="logic-card">'
-            f'<div class="lc-row"><b>要回答的问题</b><span>{esc(lc.get("question") or "")}</span></div>'
-            f'<div class="lc-row"><b>用的手段</b><span>{esc(lc.get("method") or "")}</span></div>'
+            f'<div class="lc-row"><b>要回答的问题</b><span>{esc(lc.get("question") or "未记录")}</span></div>'
+            f'<div class="lc-row"><b>用的手段</b><span>{esc(lc.get("method") or "未记录")}</span></div>'
             f'<div class="lc-row"><b>主张与证据</b><ol class="lc-claims">{items}</ol></div>'
-            f'<div class="lc-row"><b>最薄的环节</b>{weak_html}</div>'
+
             f'<div class="lc-sum"><b>整链一句话</b><p>{esc(lc.get("summary") or "")}</p></div>'
             f'</div></section>')
 
@@ -1441,7 +1455,7 @@ def build_html(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> st
         + ("0 条 findings 时 1–10 条为空集真值，覆盖度以第 11 条为准。"
            if not fs else "11 条 lint 全过。"),
         f"环境：{esc((ledger.get('run') or {}).get('env', {}).get('verdict', '未检测'))}；"
-        f"安装日志见 install.log；本报告生成于 {datetime.now().strftime('%Y-%m-%d %H:%M')}。",
+        f"本报告生成于 {datetime.now().strftime('%Y-%m-%d %H:%M')}。",
         "语体边界：本报告语体适用于组会/结题/内部汇报，不适用于投稿正文。",
     ]
     footer = "".join(f"<p>{x}</p>" for x in footer_lines)
@@ -1457,7 +1471,7 @@ def build_html(ledger: dict, base: Path, embed: bool, slice_tol: int = 16) -> st
         "{{TOC}}": render_toc(ledger, base),
         "{{SECTIONS}}": render_sections(ledger, base, embed),
         "{{MANUAL}}": "",
-        "{{EVIDENCE}}": render_evidence(ledger, base, embed),
+        "{{EVIDENCE}}": "",
         "{{CANDIDATES}}": render_candidates(ledger, base, embed, slice_tol),
         "{{SUMMARY}}": render_chart(fs),
         "{{FOOTER}}": footer,
@@ -1492,6 +1506,13 @@ def main() -> int:
     base = lp.parent
 
     errs = validate_schema(ledger)
+    if not errs:
+        try:
+            review.separate(ledger)
+            review.sync_coverage(ledger)
+            review.bind_tasks(ledger)
+        except (KeyError,ValueError,TypeError,AttributeError) as exc:
+            errs.append(str(exc))
     if errs:
         print("ledger schema 校验失败（未写出任何 HTML）：")
         for e in errs:

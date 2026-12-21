@@ -1,0 +1,171 @@
+[
+  {
+    "figure": "1",
+    "image_page": 3,
+    "caption_pages": [
+      3
+    ],
+    "origin_px": [
+      0,
+      350
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "2",
+    "image_page": 5,
+    "caption_pages": [
+      5
+    ],
+    "origin_px": [
+      0,
+      350
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "3",
+    "image_page": 6,
+    "caption_pages": [
+      6
+    ],
+    "origin_px": [
+      0,
+      350
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "4",
+    "image_page": 8,
+    "caption_pages": [
+      9
+    ],
+    "origin_px": [
+      0,
+      350
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "5",
+    "image_page": 10,
+    "caption_pages": [
+      10
+    ],
+    "origin_px": [
+      0,
+      350
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "6",
+    "image_page": 12,
+    "caption_pages": [
+      12,
+      13
+    ],
+    "origin_px": [
+      0,
+      350
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "7",
+    "image_page": 14,
+    "caption_pages": [
+      15
+    ],
+    "origin_px": [
+      0,
+      350
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "S1",
+    "image_page": 28,
+    "caption_pages": [
+      28
+    ],
+    "origin_px": [
+      0,
+      0
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "S2",
+    "image_page": 29,
+    "caption_pages": [
+      30
+    ],
+    "origin_px": [
+      0,
+      0
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "S3",
+    "image_page": 31,
+    "caption_pages": [
+      31
+    ],
+    "origin_px": [
+      0,
+      0
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "S4",
+    "image_page": 32,
+    "caption_pages": [
+      32
+    ],
+    "origin_px": [
+      0,
+      0
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "S5",
+    "image_page": 33,
+    "caption_pages": [
+      34
+    ],
+    "origin_px": [
+      0,
+      0
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "S6",
+    "image_page": 35,
+    "caption_pages": [
+      35
+    ],
+    "origin_px": [
+      0,
+      0
+    ],
+    "dpi": 300
+  },
+  {
+    "figure": "S7",
+    "image_page": 36,
+    "caption_pages": [
+      37
+    ],
+    "origin_px": [
+      0,
+      0
+    ],
+    "dpi": 300
+  }
+]

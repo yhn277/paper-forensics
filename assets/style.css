@@ -363,3 +363,30 @@ ul.gaplist li { margin: 0 0 8px; }
                               border: 0; background: transparent; }
 .dlg-hint { font: 12px/1.7 system-ui, sans-serif; color: var(--muted);
             margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed var(--line); }
+
+.pf-review{background:#f0f7f5;color:#173c38;border-left:3px solid #218474;padding:13px 18px;margin:14px 0;line-height:1.7;font-size:14px;overflow-wrap:anywhere;break-inside:avoid}
+.pf-review b{display:block;font-size:15px;margin-bottom:4px}
+.pf-review ol{margin:6px 0;padding-left:1.6em}
+.pf-stop{color:#66471e;border-top:1px solid #cdded6;padding-top:6px}
+.pf-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+.pf-metrics div{padding:12px;background:#edf5f4;color:#16544f}
+.pf-metrics b{display:block;font-size:18px}
+.pf-case{padding:12px 0;border-bottom:1px solid #d7dfde;break-inside:avoid}
+.pf-case img,.pf-match{max-width:100%;height:auto}
+.pf-case h3{margin:6px 0}
+.pf-case .evi{margin:10px 0}
+
+@media screen and (max-width:720px){
+ .page{padding:18px 14px;overflow-wrap:anywhere}
+ .page table{display:block;max-width:100%;overflow-x:auto}
+ .page .lc-row{display:block}
+ .page .lc-row>b{display:block;margin-bottom:5px}
+ .page .logic-card,.page .evi,.page .pf-review{padding:10px}
+ .page .chapter,.page .coverage,.page .logic-card,.page .pf-case{min-width:0}
+ .page .evi-head,.page .lc-claims li{display:block}
+ .page .evi-metric{display:block}
+}
+.pf-review,.pf-review li,.pf-review div{font-weight:400;text-align:left}
+.pf-review b{font-weight:650}
+.pf-review,.pf-case,.evi{scroll-margin-top:18px}
+@media print{.pf-review{border:1px solid #57877a}}

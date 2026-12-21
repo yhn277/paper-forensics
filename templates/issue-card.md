@@ -47,6 +47,14 @@
 
 ---
 
+## 你可以这样复查
+
+所需材料 {{REVIEW_MATERIALS}}
+
+{{REVIEW_STEPS}}
+
+判断边界 {{REVIEW_DECISION}}
+
 <!-- 生成规则：
      1. CLAIM 必须含图号/单元格 + 动词 + 对象，例："Fig 2A 左图与 Fig 5C 右图经水平翻转后高度重合"。
      2. QUANT_ROWS 至少一行；没有定量证据就不许出卡，改出 candidates 清单。

@@ -417,12 +417,12 @@ def check_l5() -> None:
             "python scripts/install_deps.py --with-r  # 查看 R + statcheck 安装计划（skill 不自动装系统运行时）",
             blocks_slots=["num.grim_pvalue 的批量模式（单条仍可人工复算）"])
         return
-    rc, out = run([rscript, "-e", 'cat(as.character(requireNamespace("statcheck", quietly=TRUE)))'], timeout=20)
+    rc, out = run([rscript, "--vanilla", "-e", 'cat(all(vapply(c("jsonlite","statcheck"),requireNamespace,logical(1),quietly=TRUE)))'], timeout=20)
     if rc == 0 and "TRUE" in out:
         rec("L5", "R + statcheck", "可选", "Rscript + statcheck 就位", OK, False, "", blocks_slots=[])
     else:
-        rec("L5", "R + statcheck", "可选", "Rscript 在，statcheck 不在", OPTIONAL_MISSING, False,
-            'Rscript -e \'install.packages("statcheck", repos="https://cloud.r-project.org")\'',
+        rec("L5", "R + statcheck", "可选", "Rscript 在，statcheck 或 jsonlite 不在", OPTIONAL_MISSING, False,
+            'Rscript -e \'install.packages(c("statcheck","jsonlite"), repos="https://cloud.r-project.org")\'',
             blocks_slots=["num.grim_pvalue 的批量模式"])
 
 

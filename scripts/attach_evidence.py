@@ -174,6 +174,7 @@ def pick_pair(needle: str, pairs: list[dict], run_dir: Path,
         "b": dict(b, path=pb or best["b"]),
         "metric": best.get("metric") or {},
         "aux": best.get("aux") or {},
+        "src": best.get("src"),
         "pick": {"cross_figure": cross, "from": best.get("src"),
                  "n_candidates": len(hits),
                  "assets_found": bool(pa and pb)},
@@ -186,24 +187,6 @@ def _score_hit(h: dict) -> tuple:
     kind = 2 if h.get("kind") == "跨表逐位相等" else 1
     n = max(1, h.get("n") or len(h.get("rows") or []))
     return (kind, (h.get("eq") or 0) / n, n)
-
-
-def _shape_key(rows: list) -> tuple:
-    """同一批数的指纹：行数 + 列数 + 首个数值（保留 4 位）。
-
-    不同脚本写同一列时精度不一样（7.368421053 / 7.36842105），直接比字符串会当成两批。
-    """
-    if not rows:
-        return ()
-    first = rows[0]
-    cell = ""
-    for v in first[1:]:
-        try:
-            cell = round(float(v), 4)
-            break
-        except (TypeError, ValueError):
-            continue
-    return (len(rows), len(first), cell)
 
 
 def _first_sentence(text: str, limit: int = 80) -> str:
@@ -223,7 +206,7 @@ def _from_candidate(c: dict) -> dict:
     rows = tbl.get("rows") or c.get("rows") or []
     note = str(c.get("note") or "").strip()
     claim = str(c.get("claim") or "").strip() or _first_sentence(note) or "数值线索"
-    out = {"claim": claim}
+    out = {"claim": claim, **{k:c[k] for k in ("id","slot","review","evidence_level","location") if k in c}}
     if rows:
         out.update({
             "headers": tbl.get("headers") or c.get("headers") or ["#", "A", "B", "差值"],
@@ -310,10 +293,16 @@ def main() -> int:
     ap.add_argument("--ledger", required=True)
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--r-result",action="append",default=[])
     args = ap.parse_args()
 
     run_dir = Path(args.run_dir).resolve()
     led = json.loads(Path(args.ledger).read_text(encoding="utf-8"))
+    from review import attach
+    attach(led, run_dir)
+    from review import attach_r, bind_tasks
+    bind_tasks(led)
+    attach_r(led,args.r_result)
     pairs = load_pairs(run_dir)
 
     n_pair = n_tab = 0
@@ -379,22 +368,19 @@ def main() -> int:
     numeric = [c for c in cands if str(c.get("slot") or "").startswith(("num.", "table."))]
     if numeric:
         led["candidates"] = [c for c in cands if c not in numeric]
-        # 第一条数值候选带上最硬的那张对照表；其余只留文字线索
-        if tables and not any(isinstance(c.get("table"), dict) for c in numeric):
-            numeric[0] = dict(numeric[0], **tables[0])
-            tables = tables[1:]
+        # 不按位置猜测候选与表的对应关系。
         for c in numeric:
             led.setdefault("data_tables", []).append(_from_candidate(c))
 
     for t in tables:
         led.setdefault("data_tables", []).append(t)
 
-    # 去重：同一批数（相同行数或相同文字）只留一条，顺便去掉没有表也没有说明的空卡
+    # 精确去重，同时去掉没有表也没有说明的空卡
     uniq, seen = [], set()
     for t in (led.get("data_tables") or []):
         rows = t.get("rows") or []
         # 同一批数看「行数 + 第一行内容」，不看表头——表头各轮写法不一
-        key = ("r",) + _shape_key(rows) if rows else ("t", (t.get("claim") or "")[:40])
+        key = json.dumps(t,sort_keys=True,ensure_ascii=False)
         if key in seen or (not rows and not (t.get("claim") or "").strip()):
             continue
         seen.add(key)

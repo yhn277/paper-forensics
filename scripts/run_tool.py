@@ -762,6 +762,8 @@ def cmd_orb_batch(args) -> int:
                "below_threshold": len(wanted & compared) - len(hit),
                "missing": len(unresolved),
                "missing_pairs": [sorted(x) for x in unresolved[:20]]}
+        from review import coverage_status
+        cov.update(eligible=len(eligible), coverage_status=coverage_status(cov))
         out_json({"n_chunks": len(chunks), "n_targets": len(targets),
                   "n_pairs_returned": len(unique),
                   "n_pairs_returned_raw": len(collected),

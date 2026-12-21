@@ -78,6 +78,17 @@ def sheet_index(path: Path) -> dict:
     return info
 
 
+def access_status(page_url,html):
+    text=re.sub(r"<[^>]*>"," ",html)
+    text=" ".join(text.split())
+    if re.search(r"currently private",text,re.I):
+        date=re.search(r"released on ([A-Za-z]+ [0-9]{1,2}, [0-9]{4})",text,re.I)
+        return dict(status="PRIVATE",scheduled_release=date.group(1) if date else None)
+    if urllib.parse.urlparse(page_url).hostname=="linkinghub.elsevier.com":
+        return dict(status="REDIRECT_PAGE")
+    return dict(status="NO_LINK_FOUND")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="抓期刊页上的 Source Data")
     g = ap.add_mutually_exclusive_group(required=True)
@@ -96,14 +107,20 @@ def main() -> int:
     out = run / "source_data"
     out.mkdir(parents=True, exist_ok=True)
 
+    manifest=out/"source_data_index.json"
+    if manifest.exists():
+        ap.error("choose a new run directory for each source")
     try:
         page_url, html = article_page(args.doi or args.url)
     except Exception as e:
+        manifest.write_text(json.dumps(dict(status="FETCH_FAILED",error=str(e))),"utf8")
         print(f"✗ 打不开论文页：{type(e).__name__}: {e}")
         return 2
 
     links = links_from(html, page_url)[: args.limit]
-    if not links:
+    access=access_status(page_url,html)
+    if not links or access["status"]=="PRIVATE":
+        manifest.write_text(json.dumps(dict(page=page_url,n_links=len(links),n_ok=0,files=[],**access),indent=2),"utf8")
         print(f"✗ 页面里没有源数据链接：{page_url}")
         print("  （有些期刊的 Source Data 需要订阅或登录，这种情况按 UNAVAILABLE 处理）")
         return 3
@@ -111,25 +128,28 @@ def main() -> int:
     index = []
     ok = 0
     for i, url in enumerate(links, 1):
-        name = urllib.parse.unquote(Path(urllib.parse.urlparse(url).path).name) or f"source_{i}.xlsx"
+        name = f"{i:03d}_" + re.sub(r"[^A-Za-z0-9_.-]", "_", urllib.parse.unquote(Path(urllib.parse.urlparse(url).path).name))
         dest = out / name
         try:
             _, body = _get(url, timeout=120)
             dest.write_bytes(body)
             info = sheet_index(dest)
             index.append(info)
+            if info.get("error"):
+                info["status"]="PARSE_FAILED"
+                continue
+            info["status"]="PARSED" if info.get("sheets") else "DOWNLOADED_UNVERIFIED"
             ok += 1
             print(f"  ✓ {name}  {info['bytes']} B  sheets={len(info['sheets'])}  {info['figures']}")
         except Exception as e:
+            index.append(dict(file=name,status="FETCH_FAILED",error=str(e)))
             print(f"  ✗ {name}  失败：{type(e).__name__}: {e}")
 
     (out / "source_data_index.json").write_text(
-        json.dumps({"page": page_url, "n_links": len(links), "n_ok": ok, "files": index},
+        json.dumps({"page": page_url, "status": "PARSED" if ok==len(links) and all(i["status"]=="PARSED" for i in index) else "PARTIAL", "n_links": len(links), "n_ok": ok, "files": index},
                    ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n共 {len(links)} 个链接，下载成功 {ok} 个 → {out.as_posix()}")
-    print("下一步：num.duplicate / num.decimal_signature / num.unit_scale 的 requires_assets "
-          "应指向 source_data/ 下的 xlsx，而不是「没有 XLSX」。")
-    return 0 if ok else 3
+    return 0 if ok==len(links) and all(i["status"]=="PARSED" for i in index) else 3
 
 
 if __name__ == "__main__":

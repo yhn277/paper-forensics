@@ -1,5 +1,14 @@
 # HTML 报告规范
 
+## v1.10.0 · 对照证据就地复查
+
+逻辑、图片、数据及其他疑点均需人工复查。每条先展示原文或证据，再写所需材料、核查步骤和判断边界。精简版保留同一组操作。过滤记录、待核线索与正式证据分别统计。新增可选的 OpenCV 空间定位和 R 统计复核适配器。
+
+详见 [使用说明和输入契约](../docs/RELEASE-1.10.0.md)。测试命令为 python -m unittest discover -s scripts -p "test_*.py"。
+
+复查说明就近挂在每条证据、表格或逻辑环节下。独立材料缺口按 slot 放入对应章节。候选索引链接回原卡片。旧版布局与本节冲突时采用本节。
+
+
 > 原 `{{FORMAT_SPEC}}` 占位作废，以此版为准。
 > 实现方：`scripts/render_report.py`（ledger.json → 单文件 HTML）+ `templates/report.html` + `assets/style.css`。
 > 原则：**单文件、离线可开、可打印、标注不烧图**。
