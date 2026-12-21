@@ -184,7 +184,7 @@ def pick_pair(needle: str, pairs: list[dict], run_dir: Path,
 
 def _score_hit(h: dict) -> tuple:
     """排序：跨表逐位相等 > 固定差值/比例；同类型里看相等比例。"""
-    kind = 2 if h.get("kind") == "跨表逐位相等" else 1
+    kind = 2 if h.get("kind") in ("逐值一致","跨表逐位相等") else 1
     n = max(1, h.get("n") or len(h.get("rows") or []))
     return (kind, (h.get("eq") or 0) / n, n)
 
@@ -245,15 +245,23 @@ def build_data_tables(run_dir: Path, cap: int = 5) -> tuple[list[dict], int]:
         kind = h.get("kind") or "重复"
         detail = h.get("detail") or ""
         sheet, col = h.get("sheet") or "", h.get("column") or ""
-        tail = ("相等格标红，差值整列为 0——整列搬移通常不是笔误。"
-                if kind == "跨表逐位相等" else "两侧差值为常数，相等格已标红。")
+        locations = " ↔ ".join(h.get("locations", [])) or f"{h.get('file')} / {sheet} / {col}"
+        steps = ["按坐标核对原始表、样本 ID 和缺失行。"]
+        if kind == "高精度重复":
+            steps.append("核查检测下限、默认填充值、舍入精度和技术重复。")
+        elif kind in ("固定差值", "固定比例"):
+            steps.append("核查单位换算、基线校正和派生公式。")
+        else:
+            steps.append("按样本键回查共享对照、排序和重复使用的测量结果。")
         out.append({
             "headers": h.get("headers") or ["#", "A", "B", "差值"],
             "rows": h["rows"],
             "hit_cells": h.get("hit_cells") or [],
             "hit_cols": h.get("hit_cols") or [],
             "claim": f"{kind}：{sheet} 的 {col} 列，{detail}" if (sheet or col) else f"{kind}：{detail}",
-            "caption": f"来源 source_data/（{h.get('file')}）。{tail}",
+            "caption": f"仅为 L1 线索，最多展示 30 对。{locations}",
+            "review": dict(materials=locations, steps=steps,
+                           decision="有共享记录或已知换算依据时记录解释。对应关系不明时保留待核。"),
         })
     return out, len(hits)
 
@@ -352,17 +360,7 @@ def main() -> int:
                         item["pair_missing"] = "未找到唯一且通过守卫的配对。请核对原始记录和两侧文件名。"
     tables, n_hits = build_data_tables(run_dir)
 
-    # ② 数值类 finding：把最硬的那张对照表挂上去（渲染器会在结论旁边直接摆表）
-    if tables:
-        for f in (led.get("findings") or []):
-            if not str(f.get("slot") or "").startswith(("num.", "table.")):
-                continue
-            if f.get("table"):
-                continue
-            f["table"] = tables[0]
-            tables = tables[1:]
-            break
-
+    # Keep unverified tables separate from findings without a proven location match.
     # 数值类候选：没有图、本来就不该出现在「候选清单」里；把它们连同说明搬进数据疑点
     cands = led.get("candidates") or []
     numeric = [c for c in cands if str(c.get("slot") or "").startswith(("num.", "table."))]
@@ -387,10 +385,28 @@ def main() -> int:
         uniq.append(t)
     led["data_tables"] = uniq
     n_tab = len(uniq)
-    if n_hits > n_tab:
+    audit = run_dir / "work" / "source_scan.json"
+    if audit.is_file():
+        try:
+            doc = json.loads(audit.read_text("utf8"))
+        except (OSError, ValueError):
+            doc = {}
+            led["numeric_track"] = dict(status="PARTIAL", reason="表格扫描记录无法读取。")
+        cov = doc.get("coverage")
+        if cov:
+            led["source_coverage"] = cov
+            led["data_tables"] = [t for t in led["data_tables"] if t.get("source") != "table_coverage"]
+            led["data_tables"].insert(0, {
+                "source": "table_coverage",
+                "claim": f"数字轨读取 {cov['sheets']} 张表，识别 {cov['numeric']} 个数值，{cov['measurement']} 个进入测量列。实际比较 {cov['compared']} 对，其中 {cov['aligned']} 对使用 ID。",
+                "note": f"表扫描 {doc['status']}。分类不代表完成核验。请提供尚缺的全部原始表、样本映射及单位说明。"
+            })
+            if doc["status"] != "OK":
+                led["numeric_track"] = dict(status="PARTIAL" if cov["measurement"] else "UNAVAILABLE",reason="表格扫描未完成，请查看 source_scan.json 中的错误和覆盖记录。")
+    if n_hits > len(tables):
         led.setdefault("data_tables", []).append({
-            "claim": f"另有 {n_hits - n_tab} 条同类命中（同列重复 / 固定差值 / 固定比例）",
-            "note": "完整清单见 work/source_scan.json；报告只列最硬的几条。",
+            "claim": f"另有 {n_hits - len(tables)} 条待复核线索",
+            "note": "完整清单见 work/source_scan.json；报告仅展示部分对照。",
         })
 
     Path(args.out).write_text(json.dumps(led, ensure_ascii=False, indent=2), encoding="utf-8")

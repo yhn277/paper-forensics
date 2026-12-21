@@ -1,6 +1,6 @@
 ---
 name: paper-forensics
-version: 1.10.1
+version: 1.11.0
 display_name: "论文打假取证"
 display_name_en: "Paper Forensics"
 description_zh: "给已发表论文做发表后质疑：按 15 个核查项调度外部取证脚本，产出带定量证据的单文件 HTML 报告。支持 quick 单点质疑 / full 全文体检 / defense 应诉自证，以及缺依赖时独立的本地 PDF 初筛。只调度、不执行。"
@@ -12,6 +12,13 @@ description: "调度外部脚本复核已发表论文中的图片、统计、图
 
 **只调度，不执行。** 本 skill 不实现任何取证算法：不自己比对图片、不自己算 p 值、不自己下判定。
 发现自己在"看两张图像不像"或"心算 p 值"——停，那是 `integrity-auditor` 的活。
+
+## v1.11.0 · 数字轨与公开原始数据
+
+1. 按论文 DOI、期刊附件及 Data availability 里的数据仓库链接查找原始记录。可公开下载且与问题相关时直接下载并分析。核实仓库、版本和文件用途，把外部表格直链作为可重复的 `--raw-url` 参数交给下载器。离线时仅处理本地文件。不得绕过登录或权限限制。记录未覆盖的格式、超限或受限文件。
+2. 运行 `scripts/source_data_scan.py`，在每个疑点旁列出两侧坐标、对齐依据、需要的表和复查动作。附件、Source Data、逐样本原始记录分开列清。缺表、缺分组键或仅取得汇总结果时主动说明，请用户提供全部相关表格及图号映射。按覆盖程度标为 PARTIAL 或 UNAVAILABLE。
+3. 报告分别写出数值总数、测量列覆盖、实际比较对数、排除规则和未核验范围。普通并列值不单独报警。保留被过滤的量级日志。跨表匹配、尾数和量级均至多为 L1，先排除共享样本、换算、量化及派生公式。原始告警和人工判定分开统计。
+4. 依照 [数字轨运行说明](docs/RELEASE-1.11.0.md) 调度表格适配器与 R 精度分层检查。R 诊断独立列示，不计入已证实问题。盲测须先冻结候选、输入摘要和判定规则，再查看撤稿原因。
 
 ## v1.10.1 · 自动下载 R 与数字轨缺失提醒
 
@@ -150,8 +157,8 @@ quick / defense 不自动装环境。
 | `scripts/fetch_deps.py` | 拉取五个依赖 skill（默认 dry-run） | 首次安装 / 依赖缺失 |
 | `scripts/setup_paths.py` | 生成/删除 `paths.local.yaml` | 依赖不在默认搜索路径时 |
 | `scripts/run_tool.py` | stdout 解析 / 稳定退出码 / G1.c 相邻过滤 / G1.d 饱和与适用域 / 调用级状态（LOAD_FAILED/NO_INPUT/UNPARSED）/ ASCII 暂存 / ORB 跨块补漏与断点续跑 | 调度外部脚本时 |
-| `scripts/fetch_source_data.py` | 从 DOI/期刊页抓 Source Data（xlsx/zip）到 `source_data/`；Nature/Springer 的源数据就挂在期刊页上，不要直接判「无 XLSX」 | 数字轨开跑前 |
-| `scripts/source_data_scan.py` | 源数据重复检测（`num.duplicate` 的降级版）：同列重复 / 跨表逐位相等 / 固定差值 / 固定比例 | 拿到 xlsx 后 |
+| `scripts/fetch_source_data.py` | 从 DOI/期刊页抓 Source Data（XLSX、CSV、TSV、ZIP）到 `source_data/`；Nature/Springer 的源数据就挂在期刊页上，不要直接判「无 XLSX」 | 数字轨开跑前 |
+| `scripts/source_data_scan.py` | 调度表格适配器，记录覆盖、重复、重排、局部相同和固定变换 | 取得 XLSX、CSV、TSV 或 ZIP 后 |
 | `scripts/image_scan.py` | 跨图「同源块」扫描：整块 32×32 相关 + **多尺度包含搜索**（小块被缩放/嵌进大图）。补 dHash 全比漏掉的一类——两处尺寸差得远、或一边整块一边被切成条时，整面板 dHash 永远对不上。自带 `--selftest` | dHash / ORB 跑完后补漏 |
 | `scripts/backfill_candidate_images.py` | 从 `location.panel` 回填 `candidates[].images[]`，候选行才能点开看图（缺失时按坐标重裁） | 出报告前，候选清单要显示图时 |
 | `scripts/attach_evidence.py` | 给图片候选补 `pair`（A/B 两侧 + 图号/页/面板/坐标 + 分值 + 方向）；把数值类线索搬进 `data_tables`（**数据疑点**用，逐行对照、相等格标红），不再留在候选清单。**只搬运 work/ 里已算出的结果，不重跑工具** | 出报告前必跑 |

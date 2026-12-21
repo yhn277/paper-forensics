@@ -18,6 +18,8 @@ Source Data 就挂在期刊页上（Nature: `static-content.springer.com/esm/...
 from __future__ import annotations
 
 import argparse
+import hashlib, io, ipaddress, socket, zipfile, time
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import sys
@@ -26,44 +28,140 @@ import urllib.request
 from pathlib import Path
 
 UA = {"User-Agent": "Mozilla/5.0 (paper-forensics; source-data fetcher)"}
-SPRINGER_RE = re.compile(r"https?://static-content\.springer\.com/esm/[^\"']+\.(?:xlsx|zip)", re.I)
-ANY_XLSX_RE = re.compile(r'href="([^"]+\.(?:xlsx|zip|csv))"', re.I)
-SRC_HINT_RE = re.compile(r"(source[ _-]?data|MOESM|supplementary)", re.I)
+LIMIT = 128 * 1024**2
+EXT = re.compile(r"\.(xlsx|zip|csv|tsv)$", re.I)
 
 
-def _get(url: str, timeout: int = 60) -> tuple[str, bytes]:
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.geturl(), r.read()
+def check_url(url):
+    u = urllib.parse.urlsplit(url)
+    if (
+        u.scheme != "https"
+        or not u.hostname
+        or u.username is not None
+        or u.port not in (None, 443)
+    ):
+        raise ValueError("only public HTTPS downloads")
+    if any(
+        not ipaddress.ip_address(x[4][0]).is_global
+        for x in socket.getaddrinfo(u.hostname, 443)
+    ):
+        raise ValueError("non-public destination")
 
 
-def article_page(doi_or_url: str) -> tuple[str, str]:
-    if doi_or_url.startswith("http"):
-        final, body = _get(doi_or_url)
-        return final, body.decode("utf-8", "replace")
-    final, body = _get(f"https://doi.org/{doi_or_url}")
-    return final, body.decode("utf-8", "replace")
+class Redirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def links_from(html: str, page_url: str) -> list[str]:
-    found = sorted(set(SPRINGER_RE.findall(html)))
-    if found:
-        return found
-    out = []
-    for m in ANY_XLSX_RE.findall(html):
-        absu = urllib.parse.urljoin(page_url, m)
-        if SRC_HINT_RE.search(absu):
-            out.append(absu)
-    return sorted(set(out))
+def _get(url, timeout=45):
+    check_url(url)
+    for attempt in range(3):
+        try:
+            with urllib.request.build_opener(Redirect).open(
+                urllib.request.Request(url, headers=UA), timeout=timeout
+            ) as r:
+                data = r.read(LIMIT + 1)
+                if not data or len(data) > LIMIT:
+                    raise ValueError("empty or oversized response")
+                return r.geturl(), data
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(attempt + 1)
+
+
+def article_page(doi_or_url):
+    final, body = _get(
+        doi_or_url if doi_or_url.startswith("http") else "https://doi.org/" + doi_or_url
+    )
+    return final, body.decode("utf8", "replace")
+
+
+def links_from(html, page_url):
+    from html.parser import HTMLParser
+
+    links = set()
+
+    class Links(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag != "a":
+                return
+            url = urllib.parse.urljoin(page_url, dict(attrs).get("href") or "")
+            if EXT.search(urllib.parse.urlsplit(url).path):
+                links.add(urllib.parse.urldefrag(url)[0])
+
+    Links().feed(html)
+    return sorted(links)
+
+
+def download(item):
+    i, url, out, raw = item
+    name = f"{i:03d}_" + re.sub(
+        r"[^A-Za-z0-9_.-]",
+        "_",
+        urllib.parse.unquote(urllib.parse.urlsplit(url).path.split("/")[-1]),
+    )
+    info = dict(
+        file=name, url=url, source="external_candidate" if raw else "article_attachment"
+    )
+    try:
+        final, data = _get(url)
+        info.update(final_url=final, sha256=hashlib.sha256(data).hexdigest())
+        if not EXT.search(name):
+            if not zipfile.is_zipfile(io.BytesIO(data)):
+                raise ValueError("unknown file type")
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                name += ".xlsx" if "xl/workbook.xml" in z.namelist() else ".zip"
+            info["file"] = name
+        if name.lower().endswith((".xlsx", ".zip")):
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                if sum(i.file_size for i in z.infolist()) > LIMIT:
+                    raise ValueError("expanded size limit")
+                if (
+                    name.lower().endswith(".xlsx")
+                    and "xl/workbook.xml" not in z.namelist()
+                ):
+                    raise ValueError("invalid workbook")
+                if not any(
+                    n.lower().endswith((".csv", ".tsv", ".xlsx", "workbook.xml"))
+                    for n in z.namelist()
+                ):
+                    raise ValueError("no supported tables")
+        else:
+            first = data.decode("utf-8-sig").lstrip()
+            if (
+                first.startswith("<")
+                or ("\t" if name.lower().endswith(".tsv") else ",") not in first
+            ):
+                raise ValueError("invalid delimited data")
+        dest = out / name
+        with dest.open("xb") as f:
+            f.write(data)
+        info.update(sheet_index(dest))
+        info["status"] = (
+            "PARSE_FAILED"
+            if info.get("error")
+            else "PARSED" if info.get("sheets") else "DOWNLOADED_UNVERIFIED"
+        )
+    except Exception as exc:
+        info.update(status="FETCH_FAILED", error=str(exc))
+    return info
 
 
 def sheet_index(path: Path) -> dict:
     """读 xlsx 的 sheet 名，猜每张表对应哪个图号（Sheet 名常就是 `Fig.1c`）。"""
-    info = {"file": path.name, "bytes": path.stat().st_size, "sheets": [], "figures": []}
+    info = {
+        "file": path.name,
+        "bytes": path.stat().st_size,
+        "sheets": [],
+        "figures": [],
+    }
     if path.suffix.lower() != ".xlsx":
         return info
     try:
         import openpyxl
+
         wb = openpyxl.load_workbook(path, read_only=True)
         info["sheets"] = list(wb.sheetnames)
         wb.close()
@@ -73,18 +171,20 @@ def sheet_index(path: Path) -> dict:
     for s in info["sheets"]:
         m = re.search(r"(fig(?:ure)?\.?\s*\d+[a-z]?)", s, re.I)
         if m:
-            info["figures"].append(re.sub(r"\s+", "", m.group(1)).replace("igure", "").replace("ig", "ig"))
+            info["figures"].append(
+                re.sub(r"\s+", "", m.group(1)).replace("igure", "").replace("ig", "ig")
+            )
     info["figures"] = sorted(set(info["figures"]))
     return info
 
 
-def access_status(page_url,html):
-    text=re.sub(r"<[^>]*>"," ",html)
-    text=" ".join(text.split())
-    if re.search(r"currently private",text,re.I):
-        date=re.search(r"released on ([A-Za-z]+ [0-9]{1,2}, [0-9]{4})",text,re.I)
-        return dict(status="PRIVATE",scheduled_release=date.group(1) if date else None)
-    if urllib.parse.urlparse(page_url).hostname=="linkinghub.elsevier.com":
+def access_status(page_url, html):
+    text = re.sub(r"<[^>]*>", " ", html)
+    text = " ".join(text.split())
+    if re.search(r"currently private", text, re.I):
+        date = re.search(r"released on ([A-Za-z]+ [0-9]{1,2}, [0-9]{4})", text, re.I)
+        return dict(status="PRIVATE", scheduled_release=date.group(1) if date else None)
+    if urllib.parse.urlparse(page_url).hostname == "linkinghub.elsevier.com":
         return dict(status="REDIRECT_PAGE")
     return dict(status="NO_LINK_FOUND")
 
@@ -95,6 +195,7 @@ def main() -> int:
     g.add_argument("--doi")
     g.add_argument("--url")
     ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--raw-url", action="append", default=[])
     ap.add_argument("--limit", type=int, default=40)
     args = ap.parse_args()
 
@@ -107,49 +208,55 @@ def main() -> int:
     out = run / "source_data"
     out.mkdir(parents=True, exist_ok=True)
 
-    manifest=out/"source_data_index.json"
-    if manifest.exists():
+    manifest = out / "source_data_index.json"
+    if any(out.iterdir()):
         ap.error("choose a new run directory for each source")
+    page_url = args.url or "https://doi.org/" + args.doi
     try:
         page_url, html = article_page(args.doi or args.url)
+        access = access_status(page_url, html)
+        links = [] if access["status"] == "PRIVATE" else links_from(html, page_url)
     except Exception as e:
-        manifest.write_text(json.dumps(dict(status="FETCH_FAILED",error=str(e))),"utf8")
-        print(f"✗ 打不开论文页：{type(e).__name__}: {e}")
-        return 2
-
-    links = links_from(html, page_url)[: args.limit]
-    access=access_status(page_url,html)
-    if not links or access["status"]=="PRIVATE":
-        manifest.write_text(json.dumps(dict(page=page_url,n_links=len(links),n_ok=0,files=[],**access),indent=2),"utf8")
-        print(f"✗ 页面里没有源数据链接：{page_url}")
-        print("  （有些期刊的 Source Data 需要订阅或登录，这种情况按 UNAVAILABLE 处理）")
-        return 3
-
-    index = []
-    ok = 0
-    for i, url in enumerate(links, 1):
-        name = f"{i:03d}_" + re.sub(r"[^A-Za-z0-9_.-]", "_", urllib.parse.unquote(Path(urllib.parse.urlparse(url).path).name))
-        dest = out / name
-        try:
-            _, body = _get(url, timeout=120)
-            dest.write_bytes(body)
-            info = sheet_index(dest)
-            index.append(info)
-            if info.get("error"):
-                info["status"]="PARSE_FAILED"
-                continue
-            info["status"]="PARSED" if info.get("sheets") else "DOWNLOADED_UNVERIFIED"
-            ok += 1
-            print(f"  ✓ {name}  {info['bytes']} B  sheets={len(info['sheets'])}  {info['figures']}")
-        except Exception as e:
-            index.append(dict(file=name,status="FETCH_FAILED",error=str(e)))
-            print(f"  ✗ {name}  失败：{type(e).__name__}: {e}")
-
-    (out / "source_data_index.json").write_text(
-        json.dumps({"page": page_url, "status": "PARSED" if ok==len(links) and all(i["status"]=="PARSED" for i in index) else "PARTIAL", "n_links": len(links), "n_ok": ok, "files": index},
-                   ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n共 {len(links)} 个链接，下载成功 {ok} 个 → {out.as_posix()}")
-    return 0 if ok==len(links) and all(i["status"]=="PARSED" for i in index) else 3
+        access = dict(status="FETCH_FAILED", error=str(e))
+        links = []
+    urls = list(dict.fromkeys(args.raw_url + links))
+    jobs = [
+        (i, u, out, u in args.raw_url)
+        for i, u in enumerate(urls[: max(args.limit, 0)], 1)
+    ]
+    with ThreadPoolExecutor(4) as pool:
+        index = list(pool.map(download, jobs))
+    ok = sum(i["status"] in ("PARSED", "DOWNLOADED_UNVERIFIED") for i in index)
+    status = (
+        access["status"]
+        if not urls
+        else (
+            "PARSED"
+            if ok == len(urls)
+            and all(i["status"] == "PARSED" for i in index)
+            and access["status"] == "NO_LINK_FOUND"
+            else "PARTIAL"
+        )
+    )
+    manifest.write_text(
+        json.dumps(
+            dict(
+                page=page_url,
+                page_access=access if not links else {"status": "LINKS_FOUND"},
+                status=status,
+                n_links=len(urls),
+                n_ok=ok,
+                files=index,
+            ),
+            ensure_ascii=False,
+            indent=2,
+        ),
+        "utf8",
+    )
+    print(status, ok, "/", len(urls))
+    if not ok:
+        print("未取得可用表格，请提供全部相关原始表、样本编号及图表映射。")
+    return 0 if status == "PARSED" else 2 if status == "FETCH_FAILED" else 3
 
 
 if __name__ == "__main__":

@@ -295,17 +295,17 @@ routes:
   - id: R-NUM-01
     slot: num.duplicate
     detection: 数字重复（整行重复 / 定差列 / 完全相关）
-    primary: IA.decimal_match        # 1.1–1.3 配方内联在 02-numerical-evidence.md，无独立脚本
-    fallback: [RIA.numeric_forensics, SD.scan]  # SD.scan = scripts/source_data_scan.py（L1 降级）
-    requires_assets: [IA.decimal_match, IA.ref.numerical_evidence, RIA.numeric_forensics]
+    primary: SD.scan
+    fallback: [RIA.numeric_forensics]
+    requires_assets: []
     pre_fetch: "scripts/fetch_source_data.py --doi <doi> --run-dir <run>"  # 先抓期刊页上的 Source Data
     requires_env: [openpyxl, numpy]
     modes: [full, defense]
-    outputs_to: findings
+    outputs_to: candidates
     gates: []
-    evidence_level: L3
-    gives: [命中列对/行号, 恒定差值, r值]
-    params: "max(|diff-median|)<1e-9；r>0.99999；行内≥4 数值"
+    evidence_level: L1
+    gives: [命中列对/行号, 分类覆盖, 对齐方式]
+    params: "见 adapters/table_audit.py，输出 work/source_scan.json"
     never:
       - "未发表稿送进 MinerU 云"
       - "用重复行直接判造假（技术性重复合法）"
@@ -314,16 +314,16 @@ routes:
 
   - id: R-NUM-02
     slot: num.decimal_signature
-    detection: 跨单元格尾数签名重复（编造指纹）
+    detection: 跨单元格尾数签名重复（需核对量化和舍入）
     primary: IA.decimal_match
     fallback: [RIA.numeric_forensics]
     requires_assets: [IA.decimal_match]
     pre_fetch: "scripts/fetch_source_data.py --doi <doi> --run-dir <run>"  # 先抓期刊页上的 Source Data
     requires_env: [openpyxl]
     modes: [quick, full, defense]
-    outputs_to: findings
+    outputs_to: candidates
     gates: []
-    evidence_level: L3
+    evidence_level: L1
     gives: [尾数签名, 期望倍数, 逐单元格地址]
     params: "--digits 2 --min-class 8 --min-distinct 6 --ratio 3.0；严格模式"
     never:
@@ -389,11 +389,11 @@ routes:
     pre_fetch: "scripts/fetch_source_data.py --doi <doi> --run-dir <run>"  # 先抓期刊页上的 Source Data
     requires_env: [openpyxl]
     modes: [full, defense]
-    outputs_to: findings
+    outputs_to: candidates
     gates: []
-    evidence_level: L2
+    evidence_level: L1
     gives: [两处数值, 单位, 倍数关系, 实体名]
-    params: "--tol-low 0.001 --tol-high 0.05 --entity-overlap 0.5"
+    params: "magnitude 用 --text 和 --xlsx，聚合工具单独用 --tol-low 0.001 --tol-high 0.05 --entity-overlap 0.5"
     never:
       - "跨单位族硬比（如 kV vs TWh）"
       - "--min-value 1 全量跑（噪声淹没）"
