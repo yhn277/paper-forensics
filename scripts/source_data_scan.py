@@ -22,8 +22,14 @@ def main():
     )
     if args.precision_csv:
         args.precision_csv.parent.mkdir(exist_ok=True, parents=True)
-    data = scan(files, args.precision_csv)
     index = root / "source_data_index.json"
+    manifest = json.loads(index.read_text("utf8")) if index.exists() else {}
+    groups = {
+        i["file"]: i["dataset"]
+        for i in manifest.get("files", [])
+        if i.get("file") and i.get("dataset")
+    }
+    data = scan(files, args.precision_csv, groups)
     if index.exists():
         data["download_status"] = json.loads(index.read_text("utf8")).get("status")
         if data["download_status"] != "PARSED" and data["status"] == "OK":

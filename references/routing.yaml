@@ -298,8 +298,8 @@ routes:
     primary: SD.scan
     fallback: [RIA.numeric_forensics]
     requires_assets: []
-    pre_fetch: "scripts/fetch_source_data.py --doi <doi> --run-dir <run>"  # 先抓期刊页上的 Source Data
-    requires_env: [openpyxl, numpy]
+    pre_fetch: "scripts/acquire_data.py --doi <doi> --run-dir <run>"  # 联网时全局仅一次，复用结果
+    requires_env: [openpyxl, numpy, bs4]
     modes: [full, defense]
     outputs_to: candidates
     gates: []
@@ -318,7 +318,7 @@ routes:
     primary: IA.decimal_match
     fallback: [RIA.numeric_forensics]
     requires_assets: [IA.decimal_match]
-    pre_fetch: "scripts/fetch_source_data.py --doi <doi> --run-dir <run>"  # 先抓期刊页上的 Source Data
+    pre_fetch: "scripts/acquire_data.py --doi <doi> --run-dir <run>"  # 联网时全局仅一次，复用结果
     requires_env: [openpyxl]
     modes: [quick, full, defense]
     outputs_to: candidates
@@ -386,7 +386,7 @@ routes:
     primary: IA.magnitude_consistency
     fallback: [IA.xlsx_aggregate_consistency]
     requires_assets: [IA.magnitude_consistency, IA.xlsx_aggregate_consistency]
-    pre_fetch: "scripts/fetch_source_data.py --doi <doi> --run-dir <run>"  # 先抓期刊页上的 Source Data
+    pre_fetch: "scripts/acquire_data.py --doi <doi> --run-dir <run>"  # 联网时全局仅一次，复用结果
     requires_env: [openpyxl]
     modes: [full, defense]
     outputs_to: candidates

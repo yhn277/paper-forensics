@@ -448,6 +448,8 @@ def main() -> int:
                 review=dict(materials=coords.strip(" /") or "对应图的全部原始表和图号映射",
                   steps=["核对坐标轴、样本量、单位和配对键。","按图注核对检验方向、多重校正与舍入。"],
                   decision="只有排除绘图误差与分析口径差异后再评估。")))
+    from acquisition_report import attach as attach_acquisition
+    attach_acquisition(led,run_dir)
     if n_hits > len(tables):
         led.setdefault("data_tables", []).append({
             "claim": f"另有 {n_hits - len(tables)} 条待复核线索",

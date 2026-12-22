@@ -184,6 +184,7 @@ PKGS = [
      ["image.*", "num.*"]),
     ("PIL", "Pillow", ">= 10", True,
      ["image.duplicate", "image.local_region", "image.channel_mislabel"]),
+    ("bs4", "beautifulsoup4", ">= 4.12", True, ["num.duplicate"]),
     ("openpyxl", "openpyxl", ">= 3.1", True,
      ["num.decimal_signature", "num.unit_scale", "table.text_mismatch"]),
     ("scipy", "scipy", ">= 1.11（可选）", False,

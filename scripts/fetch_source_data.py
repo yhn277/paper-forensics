@@ -18,11 +18,12 @@ Source Data 就挂在期刊页上（Nature: `static-content.springer.com/esm/...
 from __future__ import annotations
 
 import argparse
-import hashlib, io, ipaddress, socket, zipfile, time
+import gzip, hashlib, io, ipaddress, socket, zipfile, time
 from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -54,17 +55,23 @@ class Redirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _get(url, timeout=45):
+def _get(url, timeout=45, limit=LIMIT):
     check_url(url)
     for attempt in range(3):
         try:
             with urllib.request.build_opener(Redirect).open(
                 urllib.request.Request(url, headers=UA), timeout=timeout
             ) as r:
-                data = r.read(LIMIT + 1)
-                if not data or len(data) > LIMIT:
+                if int(r.headers.get("Content-Length") or 0) > limit:
+                    raise ValueError("response exceeds size limit")
+                data = r.read(limit + 1)
+                if not data or len(data) > limit:
                     raise ValueError("empty or oversized response")
                 return r.geturl(), data
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500 or attempt == 2:
+                raise
+            time.sleep(attempt + 1)
         except OSError:
             if attempt == 2:
                 raise
@@ -95,18 +102,53 @@ def links_from(html, page_url):
     return sorted(links)
 
 
-def download(item):
+def download(item, *, filename=None, checksum=None, limit=LIMIT, local=None):
     i, url, out, raw = item
     name = f"{i:03d}_" + re.sub(
         r"[^A-Za-z0-9_.-]",
         "_",
-        urllib.parse.unquote(urllib.parse.urlsplit(url).path.split("/")[-1]),
+        (
+            filename
+            or urllib.parse.unquote(urllib.parse.urlsplit(url).path.split("/")[-1])
+        )[-155:],
     )
     info = dict(
         file=name, url=url, source="external_candidate" if raw else "article_attachment"
     )
     try:
-        final, data = _get(url)
+        if local is not None:
+            with local.open("rb") as stream:
+                final, data = url, stream.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("size limit")
+            info["source"] = "user"
+        else:
+            final, data = _get(url, limit=limit) if limit != LIMIT else _get(url)
+        info["received"] = len(data)
+        info["transport_sha256"] = hashlib.sha256(data).hexdigest()
+        if checksum:
+            kind, expected = checksum.lower().split(":", 1)
+            if kind == "gitsha1":
+                got = hashlib.sha1(
+                    b"blob " + str(len(data)).encode() + b"\0" + data
+                ).hexdigest()
+            elif kind in ("sha256", "md5", "sha1"):
+                got = hashlib.new(kind, data).hexdigest()
+            else:
+                raise ValueError("unknown checksum")
+            if got != expected:
+                raise ValueError("checksum mismatch")
+            info["verified"] = True
+        if name.lower().endswith(".gz"):
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+                data = gz.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("expanded size limit")
+            name = name[:-3]
+            info["file"] = name
+        if name.lower().endswith(".txt") and b"\t" in data[:16384]:
+            name = name[:-4] + ".tsv"
+            info["file"] = name
         info.update(final_url=final, sha256=hashlib.sha256(data).hexdigest())
         if not EXT.search(name):
             if not zipfile.is_zipfile(io.BytesIO(data)):
@@ -131,21 +173,33 @@ def download(item):
         else:
             first = data.decode("utf-8-sig").lstrip()
             if (
-                first.startswith("<")
+                first.startswith(("<", "{", "[", "version https://git-lfs"))
+                or "\x00" in first
+                or len(first.splitlines()) < 2
                 or ("\t" if name.lower().endswith(".tsv") else ",") not in first
             ):
                 raise ValueError("invalid delimited data")
         dest = out / name
         with dest.open("xb") as f:
             f.write(data)
-        info.update(sheet_index(dest))
+        try:
+            info.update(sheet_index(dest))
+            if info.get("error"):
+                dest.unlink()
+        except Exception:
+            dest.unlink()
+            raise
         info["status"] = (
             "PARSE_FAILED"
             if info.get("error")
             else "PARSED" if info.get("sheets") else "DOWNLOADED_UNVERIFIED"
         )
     except Exception as exc:
-        info.update(status="FETCH_FAILED", error=str(exc))
+        info.update(
+            status="FETCH_FAILED",
+            error=str(exc),
+            http_status=getattr(exc, "code", None),
+        )
     return info
 
 

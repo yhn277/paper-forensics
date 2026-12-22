@@ -213,7 +213,7 @@ def magnitude_log(path):
     return result
 
 
-def scan(files, precision_csv=None):
+def scan(files, precision_csv=None, groups=None):
     inventory = []
     columns = []
     hits = []
@@ -357,51 +357,57 @@ def scan(files, precision_csv=None):
                     info["audit_id"] = next(ids_iter)
     compared = 0
     aligned = 0
-    for i, a in enumerate(columns):
-        for j in range(i + 1, len(columns)):
-            b = columns[j]
-            if compared >= MAX_PAIRS or len(hits) >= 5000:
-                break
-            compared += 1
-            x = a["values"]
-            y = b["values"]
-            if a["keys"] and b["keys"]:
-                ix = {v: k for k, v in enumerate(b["keys"])}
-                pairs = [(k, ix[v]) for k, v in enumerate(a["keys"]) if v in ix]
-                if len(pairs) < 4:
-                    guards["no_shared_units"] += 1
+    buckets = {}
+    for col in columns:
+        group = (groups or {}).get(col["file"].split("::")[0])
+        buckets.setdefault(group, []).append(col)
+    total = sum(len(v) * (len(v) - 1) // 2 for v in buckets.values())
+    guards["different_datasets"] = len(columns) * (len(columns) - 1) // 2 - total
+    for bucket in sorted(buckets.values(), key=len):
+        for i, a in enumerate(bucket):
+            for j in range(i + 1, len(bucket)):
+                if compared >= MAX_PAIRS or len(hits) >= 5000:
+                    break
+                b = bucket[j]
+                compared += 1
+                x = a["values"]
+                y = b["values"]
+                if a["keys"] and b["keys"]:
+                    ix = {v: k for k, v in enumerate(b["keys"])}
+                    pairs = [(k, ix[v]) for k, v in enumerate(a["keys"]) if v in ix]
+                    if len(pairs) < 4:
+                        guards["no_shared_units"] += 1
+                        continue
+                    aligned += 1
+                    how = "按唯一 ID 对齐"
+                elif len(x) == len(y):
+                    pairs = list(zip(range(len(x)), range(len(x))))
+                    how = "按非空行顺序，尚未核实样本对应"
+                else:
+                    guards["unequal_length"] += 1
                     continue
-                aligned += 1
-                how = "按唯一 ID 对齐"
-            elif len(x) == len(y):
-                pairs = list(zip(range(len(x)), range(len(x))))
-                how = "按非空行顺序，尚未核实样本对应"
-            else:
-                guards["unequal_length"] += 1
-                continue
-            kind = match([x[k] for k, l in pairs], [y[l] for k, l in pairs])
-            if not kind:
-                continue
-            if kind == "重排后相同":
-                pairs = list(
-                    zip(
-                        sorted([k for k, l in pairs], key=x.__getitem__),
-                        sorted([l for k, l in pairs], key=y.__getitem__),
+                kind = match([x[k] for k, l in pairs], [y[l] for k, l in pairs])
+                if not kind:
+                    continue
+                if kind == "重排后相同":
+                    pairs = list(
+                        zip(
+                            sorted([k for k, l in pairs], key=x.__getitem__),
+                            sorted([l for k, l in pairs], key=y.__getitem__),
+                        )
+                    )
+                    how += "，另按值排序展示"
+                hits.append(
+                    hit(
+                        kind,
+                        a,
+                        b,
+                        pairs,
+                        f"{how}，比较 {len(pairs)} 对。共享样本、单位换算和派生指标须人工排除。",
                     )
                 )
-                how += "，另按值排序展示"
-            hits.append(
-                hit(
-                    kind,
-                    a,
-                    b,
-                    pairs,
-                    f"{how}，比较 {len(pairs)} 对。共享样本、单位换算和派生指标须人工排除。",
-                )
-            )
-        if compared >= MAX_PAIRS or len(hits) >= 5000:
-            break
-    total = len(columns) * (len(columns) - 1) // 2
+            if compared >= MAX_PAIRS or len(hits) >= 5000:
+                break
     if compared < total:
         errors.append(dict(reason="comparison or signal cap reached"))
     cells = sum(r["numeric"] for r in inventory)

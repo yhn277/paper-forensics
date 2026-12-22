@@ -51,6 +51,7 @@ PIP_DEPS = [
      ["image.*", "num.*"], 18),
     ("Pillow", "PIL", "dHash/aHash、面板切分、通道取像素",
      ["image.duplicate", "image.local_region", "image.channel_mislabel"], 3),
+    ("beautifulsoup4", "bs4", "从论文页面识别数据声明与公共仓库链接", ["num.duplicate"], 1),
     ("openpyxl", "openpyxl", "读取 Source Data XLSX（尾数签名、量级、聚合）",
      ["num.decimal_signature", "num.unit_scale", "table.text_mismatch"], 1),
     ("scipy", "scipy", "p 值手工复算的辅助（可选，非阻塞）",

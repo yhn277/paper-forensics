@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import base64
 import review
+import acquisition_report
 import hashlib
 import html
 import io
@@ -664,7 +665,7 @@ def render_sections(ledger: dict, base: Path, embed: bool) -> str:
         # 数值类线索（源数据逐行一致）归这一节，不另开「证据对照」
         extra = render_data_tables(ledger) if key == "data" else ""
         if key=="data":
-            extra=review.numeric_notice(ledger,detail=True)+review.r_summary(ledger)+extra
+            extra=acquisition_report.section(ledger)+review.numeric_notice(ledger,detail=True)+review.r_summary(ledger)+extra
         if items:
             body = "".join(render_finding(f, base, embed) for f in
                            sorted(items, key=lambda x: SEV_ORDER.get(x.get("severity"), 9)))
@@ -1370,6 +1371,7 @@ def render_lite(ledger: dict) -> str:
                 row=w if isinstance(w,dict) else {"title":w}
                 add(row,"待核环节 · "+row.get("title",""),f"weak-{index}")
         if key=="data":
+            rows.append(acquisition_report.section(ledger, lite=True))
             if review.numeric_notice(ledger): rows.append(review.numeric_notice(ledger,detail=True))
             if ledger.get("r_runs"): rows.append(review.r_summary(ledger))
             for i,t in enumerate(ledger.get("data_tables",[]),1):
