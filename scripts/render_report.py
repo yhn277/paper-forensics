@@ -649,7 +649,7 @@ def review_cases(ledger, key, base, embed):
         cards.append(render_evidence(ledger,base,embed))
         for c in ledger.get("candidates",[]):
             if not c.get("pair") and c.get("slot","").startswith("image.") and (c.get("images") or c.get("review")):
-                pics="".join(f'<img src="{img_tag(src,embed,640)}" alt="{esc(im.get("caption"))}">' for im in c.get("images",[]) if (src:=resolve_img(im.get("path"),base)))
+                pics="".join(f'<img src="{img_tag(src,embed,None if c.get("source")=="blot" else 640)}" alt="{esc(im.get("caption"))}">' for im in c.get("images",[]) if (src:=resolve_img(im.get("path"),base)))
                 cards.append(f'<article class="pf-case" id="case-{esc(c.get("id"))}"><h3>候选 · {esc(c.get("id"))}</h3><p>{esc(c.get("note"))}</p>'+pics+review.actions(c,key)+'</article>')
     return "".join(cards)
 

@@ -1,0 +1,11 @@
+{
+ "development": [
+  "10.1038/s41586-019-1511-x",
+  "10.1038/s41586-023-05771-9",
+  "10.1038/s41586-024-07418-9",
+  "10.1038/s41586-025-09727-z"
+ ],
+ "development_seeds":[649321,378116],
+ "evaluated_seeds":[220867,104893],
+ "note":"Exclude these known cases from future independent evaluation. Keep unrevealed labels outside this repository."
+}

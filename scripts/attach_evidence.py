@@ -319,6 +319,8 @@ def main() -> int:
             slot = str(item.get("slot") or "")
             # ① 图片类：找 A/B
             if slot.startswith("image."):
+                if item.get("source") == "blot":
+                    continue
                 if item.get("pair"):
                     continue      # 已有 A/B（如 image_scan 的包含命中）→ 不覆盖，避免换成另一对
                 needle = ""
@@ -358,6 +360,8 @@ def main() -> int:
                     else:
                         # 诚实：找不到比对对象就说找不到，不能拿单图冒充"对照"
                         item["pair_missing"] = "未找到唯一且通过守卫的配对。请核对原始记录和两侧文件名。"
+    from blot_report import attach as attach_blot
+    attach_blot(led, run_dir)
     tables, n_hits = build_data_tables(run_dir)
 
     # Keep unverified tables separate from findings without a proven location match.
